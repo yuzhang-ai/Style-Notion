@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
-import { ISSUES, RESERVED_SLOTS } from './gallery-data.js';
-import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js';
+import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=2';
+import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=2';
 
 /**
  * 「审美每日积累」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
@@ -4594,6 +4594,7 @@ function initGallery() {
     }
 
     issueAppShellEl.hidden = false;
+    mountedIssue.reset();
     issueAppShellEl.scrollTop = 0;
 
     if (skipAnimation || prefersReducedMotion) {
@@ -4653,7 +4654,7 @@ function initGallery() {
     });
   }
 
-  function closeIssueDetail({ fromPopState = false, returnToCorridor = true } = {}) {
+  async function closeIssueDetail({ fromPopState = false, returnToCorridor = true } = {}) {
     if (issueViewState === 'CLOSED' || issueViewState === 'EXITING') return;
     const exhibit = gaze.exhibit || issueExhibits[0];
     const issue = ISSUES[activeIssueIndex >= 0 ? activeIssueIndex : 0];
@@ -4662,7 +4663,7 @@ function initGallery() {
     activeTileFlip?.cancel();
     activeTileFlip = null;
 
-    if (!fromPopState && issuePushedHistory) {
+    if (!fromPopState && (issuePushedHistory || new URL(location.href).searchParams.has('issue'))) {
       issuePushedHistory = false;
       try {
         const cleanUrl = new URL(window.location.href);
@@ -4673,12 +4674,14 @@ function initGallery() {
       issuePushedHistory = false;
     }
 
-    // 先把专题页滚回顶栏，确保海报从左上 Hero 精准飞回 3D 墙面
+    // 等封面回到原位，再测量停靠点。
+    issueViewState = 'EXITING';
+    issueAppShellEl.style.pointerEvents = 'none';
+    await mountedIssue?.prepareExit();
     issueAppShellEl.scrollTop = 0;
     const fromRect = mountedIssue?.getHeroPosterRect();
 
     // 唤醒 3D 展廊并立刻补一帧清晰的正对画框画面作为底部承接
-    issueViewState = 'EXITING';
     const { w, h } = getViewportSize();
     lastViewport = { w, h };
     const endPose = computeExhibitViewPose(exhibit, w, h);
@@ -4716,7 +4719,7 @@ function initGallery() {
       posterUrl: issue.posterPreview,
       direction: 'exit',
       reducedMotion: prefersReducedMotion,
-      onMidReveal: () => {},
+      onMidReveal: () => { issueAppShellEl.hidden = true; },
       onComplete: () => {
         activeTileFlip = null;
         issueViewState = 'CLOSED';
@@ -4736,10 +4739,6 @@ function initGallery() {
       },
     });
 
-    // 百叶窗与 32 格翻转体已在顶层无缝承接暖纸背景，立即隐藏底层专题壳
-    issueAppShellEl.style.opacity = '0';
-    issueAppShellEl.style.pointerEvents = 'none';
-    issueAppShellEl.hidden = true;
   }
 
   window.addEventListener('popstate', () => {
