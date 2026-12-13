@@ -1,44 +1,42 @@
 import * as THREE from './vendor/three.module.min.js';
-import { SITE_META, ISSUES, RESERVED_SLOTS } from './gallery-data.js';
+import { ISSUES, RESERVED_SLOTS } from './gallery-data.js';
 
 /**
- * 「审美每日积累」3D 弧形暗厅隧道主模块
- * 严格遵循 notes/02-gpt63-plan.md 定稿方案
+ * 「审美每日积累」v5 3D 缓弯暗厅展廊主模块
+ * - 缓弯建筑几何：中心半径 40，内外墙 37.8 / 42.2，宽 4.4，按行走弧长布展与布光
+ * - 走廊路径相机：两端共享同一缓弯空间，分别设定适合屏幕比例的机位与视野
+ * - 连续自由漫游：取消松手与滚轮吸附，拖动直跟；按起手墙面决定横向跟手方向
  */
 
 const DEG = Math.PI / 180;
 
-// 空间尺度（连续向左弯曲的暗色弧形展厅）
-// 通过精确视线几何求解：首屏左侧露出内弧围合墙、中左顺弯道递远、右中黄金区完整展开第 1 期
+// 空间尺度（缓弯向左延伸的暗色美术馆走廊）
 const ARCH = {
-  innerRadius: 7.8,
-  outerRadius: 12.2,
+  innerRadius: 37.8,
+  outerRadius: 42.2,
   corridorWidth: 4.4,
-  centerRadius: 10.0,
+  centerRadius: 40.0,
   wallHeight: 5.15,
-  thetaMin: -65 * DEG,
-  thetaMax: 185 * DEG,
-  arcSegments: 192,
-  slotStartDeg: 36,
-  slotStepDeg: 27,
-  reservedGapDeg: 58,
-  frameCenterY: 2.34,
-  posterWidth: 4.10,
-  posterHeight: 4.10 * (9 / 16), // 2.30625，严格 16:9
-  frameBorder: 0.062,
-  frameDepth: 0.11,
+  thetaMin: -32 * DEG,
+  thetaMax: 135 * DEG,
+  arcSegments: 384,
+  slotStartDeg: 24,
+  slotSpacing: 5.0,       // 相邻展位中心线行走距离（R=40 时约 7.16°）
+  reservedSpacing: 5.0,   // 预留展位采用同等步行间距，避免大段空墙
+  frameCenterY: 2.18,
+  // 在 Codex 占屏目标基础上略缩小展位尺寸（原 4.10 × 2.306 → 3.40 × 1.9125，严格 16:9）
+  posterWidth: 3.40,
+  posterHeight: 3.40 * (9 / 16),
+  frameBorder: 0.052,
+  frameDepth: 0.095,
   wallClearance: 0.055,
 };
 
 const FRAME_W = ARCH.posterWidth + ARCH.frameBorder * 2;
 const FRAME_H = ARCH.posterHeight + ARCH.frameBorder * 2;
-// 凹面外弧墙弦高补偿：保证画框四个外角与外弧墙保持 wallClearance，零穿墙
-const OUTER_FRAME_CENTER_R = Math.sqrt(
-  Math.pow(ARCH.outerRadius - ARCH.wallClearance, 2) - Math.pow(FRAME_W * 0.5, 2)
-);
 
-const MAX_OUTER_LIGHTS = 10;
-const MAX_INNER_LIGHTS = 8;
+const MAX_OUTER_LIGHTS = 14;
+const MAX_INNER_LIGHTS = 14;
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -53,8 +51,31 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
+/** 计算画框在凹面外墙或凸面内墙上的无穿墙安装半径 */
+function computeFrameMountRadius(side, frameWidth, frameDepth) {
+  if (side === 'inner') {
+    // 凸面内墙：画框中心离内墙最近，两侧自然略向外展开，零穿墙
+    return ARCH.innerRadius + ARCH.wallClearance + frameDepth * 0.5;
+  }
+  // 凹面外墙：按弦高补偿，保证四角与外弧墙保持 wallClearance
+  return Math.sqrt(
+    Math.pow(ARCH.outerRadius - ARCH.wallClearance, 2) - Math.pow(frameWidth * 0.5, 2)
+  );
+}
+
+function computeWallNormal(side, theta) {
+  if (side === 'inner') {
+    return new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta));
+  }
+  return new THREE.Vector3(-Math.cos(theta), 0, Math.sin(theta));
+}
+
+function computeWallRotationY(side, theta) {
+  return side === 'inner' ? theta + Math.PI * 0.5 : theta - Math.PI * 0.5;
+}
+
 /**
- * 外弧墙（右墙）自定义洗墙光着色器：锥形射灯序列 + 哑光炭灰墙面 + 顶部隐入暗黑
+ * 外弧墙（右墙）洗墙光着色器：序列锥形射灯 + 哑光炭灰墙面 + 按真实行走距离衰减
  */
 function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
   const angles = new Float32Array(MAX_OUTER_LIGHTS);
@@ -69,6 +90,7 @@ function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
     side: THREE.FrontSide,
     uniforms: {
       uRadius: { value: ARCH.outerRadius },
+      uCenterRadius: { value: ARCH.centerRadius },
       uWallHeight: { value: ARCH.wallHeight },
       uLightCount: { value: count },
       uLightAngles: { value: angles },
@@ -92,6 +114,7 @@ function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform float uRadius;
+      uniform float uCenterRadius;
       uniform float uWallHeight;
       uniform int uLightCount;
       uniform float uLightAngles[${MAX_OUTER_LIGHTS}];
@@ -128,20 +151,16 @@ function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
         vec3 litPlaster = vec3(0.255, 0.228, 0.196);// #332E28 暖色洗墙过渡
         vec3 warmBeam = vec3(1.000, 0.910, 0.784);  // #FFE8C8 柔和暖白射灯
 
-        // 细微哑光墙面质感
         vec2 pc = vec2(vTheta * uRadius * 2.6, y * 2.6);
         float grain = (noise(pc) - 0.5) * 0.012 + (noise(pc * 3.9) - 0.5) * 0.005;
 
-        // 顶部柔和隐入暗顶，不画发光顶棚框线
         float ceilingFade = smoothstep(H, H - 0.78, y);
-        // 底部墙脚线阴角层次，强化弧形透视线
         float baseboardAO = mix(0.60, 1.0, smoothstep(0.0, 0.20, y));
-        float skirtHighlight = smoothstep(0.015, 0.04, y) * (1.0 - smoothstep(0.06, 0.12, y)) * 0.018;
+        float skirtHighlight = smoothstep(0.015, 0.04, y) * (1.0 - smoothstep(0.06, 0.12, y)) * 0.020;
 
         vec3 col = mix(abyss, wallBase, ceilingFade * 0.96);
         col += vec3(grain * ceilingFade);
 
-        // 沿外弧墙逐级展开的锥形洗墙光束
         float washAccum = 0.0;
         float coneApexAccum = 0.0;
 
@@ -154,36 +173,33 @@ function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
           }
 
           float drop = max(0.0, H - y);
-          // 锥形光束：顶部聚束、向下随距离柔和展开，边缘柔化
-          float halfW = 0.34 + 0.62 * drop;
-          float horiz = exp(-pow(arcDist / halfW, 2.0) * 1.55);
+          float halfW = 0.34 + 0.56 * drop;
+          float horiz = exp(-pow(arcDist / halfW, 2.0) * 1.65);
 
-          float topSoft = smoothstep(H + 0.02, H - 0.50, y);
-          float vertDecay = exp(-drop * 0.19);
+          float topSoft = smoothstep(H + 0.02, H - 0.48, y);
+          float vertDecay = exp(-drop * 0.20);
           float wash = horiz * topSoft * vertDecay;
 
-          // 上部扇形光锥核心（清晰建立参考视频式的美术馆序列灯柱节奏）
-          float apexW = 0.24 + 0.38 * drop;
-          float apex = exp(-pow(arcDist / apexW, 2.0) * 1.85)
-                     * smoothstep(H, H - 0.38, y)
+          float apexW = 0.22 + 0.34 * drop;
+          float apex = exp(-pow(arcDist / apexW, 2.0) * 1.90)
+                     * smoothstep(H, H - 0.36, y)
                      * smoothstep(1.5, 3.8, y);
 
           washAccum += wash * intensity;
           coneApexAccum += apex * intensity;
         }
 
-        // 受光区域层次叠加
-        col += (litPlaster - wallBase) * min(washAccum, 1.5) * 1.32;
-        col += warmBeam * min(coneApexAccum, 1.3) * 0.145;
+        col += (litPlaster - wallBase) * min(washAccum, 1.65) * 1.48;
+        col += warmBeam * min(coneApexAccum, 1.45) * 0.195;
 
         col *= baseboardAO;
-        col += vec3(skirtHighlight, skirtHighlight * 0.92, skirtHighlight * 0.80) * (0.4 + min(washAccum, 1.0));
+        col += vec3(skirtHighlight, skirtHighlight * 0.92, skirtHighlight * 0.80) * (0.45 + min(washAccum, 1.0));
 
-        // 远端沿弯道渐暗，配合内墙遮挡自然隐入暗处
-        float ahead = vTheta - uCamTheta;
-        float farDim = 1.0 - smoothstep(1.25, 2.55, ahead);
-        float rearDim = 1.0 - smoothstep(0.75, 1.55, -ahead);
-        col = mix(abyss, col, clamp(farDim * rearDim, 0.08, 1.0));
+        // 改为基于实际场景行走距离衰减（适配 R=40）
+        float aheadDist = (vTheta - uCamTheta) * uCenterRadius;
+        float farDim = 1.0 - smoothstep(18.0, 38.0, aheadDist);
+        float rearDim = 1.0 - smoothstep(8.0, 18.0, -aheadDist);
+        col = mix(abyss, col, clamp(farDim * rearDim, 0.06, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -192,7 +208,7 @@ function createOuterWallMaterial(lightAngles, lightBaseIntensities) {
 }
 
 /**
- * 内弧墙（左墙）着色器：干净深炭灰哑光曲墙 + 少量洗墙光勾勒近景边界与转弯方向
+ * 内弧墙（左墙）着色器：哑光深炭灰曲墙 + 连续暖色锥形洗墙光，与右墙共同围合纵深通道
  */
 function createInnerWallMaterial(lightAngles, lightIntensities) {
   const angles = new Float32Array(MAX_INNER_LIGHTS);
@@ -207,6 +223,7 @@ function createInnerWallMaterial(lightAngles, lightIntensities) {
     side: THREE.FrontSide,
     uniforms: {
       uRadius: { value: ARCH.innerRadius },
+      uCenterRadius: { value: ARCH.centerRadius },
       uWallHeight: { value: ARCH.wallHeight },
       uLightCount: { value: count },
       uLightAngles: { value: angles },
@@ -230,6 +247,7 @@ function createInnerWallMaterial(lightAngles, lightIntensities) {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform float uRadius;
+      uniform float uCenterRadius;
       uniform float uWallHeight;
       uniform int uLightCount;
       uniform float uLightAngles[${MAX_INNER_LIGHTS}];
@@ -259,42 +277,53 @@ function createInnerWallMaterial(lightAngles, lightIntensities) {
         float y = vHeight;
         float H = uWallHeight;
 
-        vec3 abyss = vec3(0.035, 0.031, 0.027);     // #090807
-        vec3 wallBase = vec3(0.102, 0.094, 0.082);  // 深炭灰近景曲墙
-        vec3 warmWash = vec3(0.240, 0.214, 0.184);
+        vec3 abyss = vec3(0.035, 0.031, 0.027);
+        vec3 wallBase = vec3(0.104, 0.095, 0.082);
+        vec3 warmWash = vec3(0.255, 0.226, 0.194);
+        vec3 warmBeam = vec3(1.000, 0.910, 0.784);
 
         vec2 p = vec2(vTheta * uRadius * 2.5, y * 2.5);
         float grain = (noise(p) - 0.5) * 0.011;
 
-        float ceilingFade = smoothstep(H, H - 0.85, y);
+        float ceilingFade = smoothstep(H, H - 0.82, y);
         float baseboardAO = mix(0.58, 1.0, smoothstep(0.0, 0.22, y));
+        float skirtHighlight = smoothstep(0.015, 0.04, y) * (1.0 - smoothstep(0.06, 0.12, y)) * 0.022;
 
         vec3 col = mix(abyss, wallBase, ceilingFade * 0.96) + grain * ceilingFade;
 
-        // 少量克制洗墙光体现曲率
         float washSum = 0.0;
+        float coneApex = 0.0;
         for (int i = 0; i < ${MAX_INNER_LIGHTS}; i++) {
           if (i >= uLightCount) break;
           float arcDist = (vTheta - uLightAngles[i]) * uRadius;
           float drop = max(0.0, H - y);
-          float halfW = 0.42 + 0.56 * drop;
-          float horiz = exp(-pow(arcDist / halfW, 2.0) * 1.45);
-          float vert = smoothstep(H, H - 0.55, y) * exp(-drop * 0.22);
+          float halfW = 0.36 + 0.54 * drop;
+          float horiz = exp(-pow(arcDist / halfW, 2.0) * 1.55);
+          float vert = smoothstep(H + 0.02, H - 0.50, y) * exp(-drop * 0.21);
           washSum += horiz * vert * uLightIntensities[i];
+
+          float apexW = 0.24 + 0.34 * drop;
+          float apex = exp(-pow(arcDist / apexW, 2.0) * 1.85)
+                     * smoothstep(H, H - 0.36, y)
+                     * smoothstep(1.5, 3.8, y);
+          coneApex += apex * uLightIntensities[i];
         }
 
-        // 在内弧转弯剪影边缘采用柔和压暗过渡，使其立体环抱左前景而不生硬切边
+        // 内弧转弯剪影保留立体明暗层次
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndv = clamp(abs(dot(normalize(vNormalW), V)), 0.0, 1.0);
-        float curveShade = mix(0.62, 1.0, smoothstep(0.05, 0.42, ndv));
-        col += (warmWash - wallBase) * min(washSum, 1.1) * 1.42;
+        float curveShade = mix(0.68, 1.0, smoothstep(0.04, 0.36, ndv));
+        col += (warmWash - wallBase) * min(washSum, 1.45) * 1.60;
+        col += warmBeam * min(coneApex, 1.25) * 0.165;
         col *= curveShade;
 
         col *= baseboardAO;
+        col += vec3(skirtHighlight, skirtHighlight * 0.92, skirtHighlight * 0.80) * (0.45 + min(washSum, 1.0));
 
-        float ahead = vTheta - uCamTheta;
-        float farDim = 1.0 - smoothstep(0.95, 1.95, ahead);
-        col = mix(abyss, col, clamp(farDim, 0.12, 1.0));
+        float aheadDist = (vTheta - uCamTheta) * uCenterRadius;
+        float farDim = 1.0 - smoothstep(15.0, 34.0, aheadDist);
+        float rearDim = 1.0 - smoothstep(8.0, 18.0, -aheadDist);
+        col = mix(abyss, col, clamp(farDim * rearDim, 0.08, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -303,15 +332,23 @@ function createInnerWallMaterial(lightAngles, lightIntensities) {
 }
 
 /**
- * 地面着色器：深暗微反光地面，接住墙灯柔和光斑与弧形墙脚透视线，无清晰镜像
+ * 地面着色器：深暗磨石地面，同时承接左右两墙射灯的柔和光斑与双侧墙脚透视线
  */
-function createFloorMaterial(lightAngles, lightIntensities) {
-  const angles = new Float32Array(MAX_OUTER_LIGHTS);
-  const intensities = new Float32Array(MAX_OUTER_LIGHTS);
-  const count = Math.min(lightAngles.length, MAX_OUTER_LIGHTS);
-  for (let i = 0; i < count; i++) {
-    angles[i] = lightAngles[i];
-    intensities[i] = lightIntensities[i];
+function createFloorMaterial(outerLightAngles, outerLightIntensities, innerLightAngles, innerLightIntensities) {
+  const oAngles = new Float32Array(MAX_OUTER_LIGHTS);
+  const oIntensities = new Float32Array(MAX_OUTER_LIGHTS);
+  const oCount = Math.min(outerLightAngles.length, MAX_OUTER_LIGHTS);
+  for (let i = 0; i < oCount; i++) {
+    oAngles[i] = outerLightAngles[i];
+    oIntensities[i] = outerLightIntensities[i];
+  }
+
+  const iAngles = new Float32Array(MAX_INNER_LIGHTS);
+  const iIntensities = new Float32Array(MAX_INNER_LIGHTS);
+  const iCount = Math.min(innerLightAngles.length, MAX_INNER_LIGHTS);
+  for (let i = 0; i < iCount; i++) {
+    iAngles[i] = innerLightAngles[i];
+    iIntensities[i] = innerLightIntensities[i];
   }
 
   return new THREE.ShaderMaterial({
@@ -319,9 +356,13 @@ function createFloorMaterial(lightAngles, lightIntensities) {
     uniforms: {
       uInnerRadius: { value: ARCH.innerRadius },
       uOuterRadius: { value: ARCH.outerRadius },
-      uLightCount: { value: count },
-      uLightAngles: { value: angles },
-      uLightIntensities: { value: intensities },
+      uCenterRadius: { value: ARCH.centerRadius },
+      uOuterLightCount: { value: oCount },
+      uOuterLightAngles: { value: oAngles },
+      uOuterLightIntensities: { value: oIntensities },
+      uInnerLightCount: { value: iCount },
+      uInnerLightAngles: { value: iAngles },
+      uInnerLightIntensities: { value: iIntensities },
       uHoverBoost: { value: 0.0 },
       uHoverLightIndex: { value: 1 },
       uCamTheta: { value: 0.1 },
@@ -342,9 +383,13 @@ function createFloorMaterial(lightAngles, lightIntensities) {
       precision highp float;
       uniform float uInnerRadius;
       uniform float uOuterRadius;
-      uniform int uLightCount;
-      uniform float uLightAngles[${MAX_OUTER_LIGHTS}];
-      uniform float uLightIntensities[${MAX_OUTER_LIGHTS}];
+      uniform float uCenterRadius;
+      uniform int uOuterLightCount;
+      uniform float uOuterLightAngles[${MAX_OUTER_LIGHTS}];
+      uniform float uOuterLightIntensities[${MAX_OUTER_LIGHTS}];
+      uniform int uInnerLightCount;
+      uniform float uInnerLightAngles[${MAX_INNER_LIGHTS}];
+      uniform float uInnerLightIntensities[${MAX_INNER_LIGHTS}];
       uniform float uHoverBoost;
       uniform int uHoverLightIndex;
       uniform float uCamTheta;
@@ -368,60 +413,74 @@ function createFloorMaterial(lightAngles, lightIntensities) {
       }
 
       void main() {
-        vec3 abyss = vec3(0.035, 0.031, 0.027);     // #090807
-        vec3 floorBase = vec3(0.055, 0.051, 0.043); // #0E0D0B 深暗磨石
+        vec3 abyss = vec3(0.035, 0.031, 0.027);
+        vec3 floorBase = vec3(0.056, 0.052, 0.044);
         vec3 warmGlow = vec3(0.96, 0.86, 0.72);
 
-        vec2 fp = vec2(vTheta * 10.0 * 2.4, vRadius * 2.4);
+        // 使用真实中心半径缩放地面颗粒纹理，避免放大半径后纹理拉长
+        vec2 fp = vec2(vTheta * uCenterRadius * 2.4, vRadius * 2.4);
         float grain = (noise(fp) - 0.5) * 0.008;
 
         float distOuter = max(0.0, uOuterRadius - vRadius);
         float distInner = max(0.0, vRadius - uInnerRadius);
-        float outerContactAO = mix(0.46, 1.0, smoothstep(0.0, 0.32, distOuter));
-        float innerContactAO = mix(0.48, 1.0, smoothstep(0.0, 0.36, distInner));
+        float outerContactAO = mix(0.46, 1.0, smoothstep(0.0, 0.30, distOuter));
+        float innerContactAO = mix(0.48, 1.0, smoothstep(0.0, 0.32, distInner));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float grazing = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.5);
+        float grazing = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.4);
         float radialMid = smoothstep(0.0, 1.15, distInner) * smoothstep(0.0, 0.95, distOuter);
 
         vec3 col = floorBase + vec3(grain);
-        col += vec3(0.040, 0.035, 0.029) * grazing * radialMid;
+        col += vec3(0.044, 0.038, 0.032) * grazing * radialMid;
 
-        float poolSum = 0.0;
+        float outerPoolSum = 0.0;
         float mainPool = 0.0;
         for (int i = 0; i < ${MAX_OUTER_LIGHTS}; i++) {
-          if (i >= uLightCount) break;
-          float arcDist = (vTheta - uLightAngles[i]) * vRadius;
-          float intensity = uLightIntensities[i];
+          if (i >= uOuterLightCount) break;
+          float arcDist = (vTheta - uOuterLightAngles[i]) * vRadius;
+          float intensity = uOuterLightIntensities[i];
           if (i == uHoverLightIndex) {
             intensity *= (1.0 + uHoverBoost * 0.14);
           }
-
           float spreadArc = 1.45 + distOuter * 0.56;
           float along = exp(-pow(arcDist / spreadArc, 2.0) * 1.15);
-          float across = exp(-distOuter * 0.42);
+          float across = exp(-distOuter * 0.44);
           float pool = along * across * intensity;
-          poolSum += pool;
+          outerPoolSum += pool;
           if (i == uHoverLightIndex) {
             mainPool = pool;
           }
         }
 
-        // 低亮度柔和地面光斑（无镜像轮廓）
-        col += warmGlow * min(poolSum, 1.3) * (0.072 + 0.062 * grazing);
-        col += vec3(0.055, 0.038, 0.025) * mainPool * 0.48;
+        float innerPoolSum = 0.0;
+        for (int i = 0; i < ${MAX_INNER_LIGHTS}; i++) {
+          if (i >= uInnerLightCount) break;
+          float arcDist = (vTheta - uInnerLightAngles[i]) * vRadius;
+          float intensity = uInnerLightIntensities[i];
+          float spreadArc = 1.35 + distInner * 0.54;
+          float along = exp(-pow(arcDist / spreadArc, 2.0) * 1.20);
+          float across = exp(-distInner * 0.46);
+          innerPoolSum += along * across * intensity;
+        }
 
-        // 柔和弧形墙脚微亮过渡线，勾出弯道双弧透视
-        float outerArcLine = exp(-pow((distOuter - 0.09) / 0.065, 2.0)) * 0.028;
-        float innerArcLine = exp(-pow((distInner - 0.09) / 0.065, 2.0)) * 0.022;
-        col += warmGlow * (outerArcLine * (0.40 + poolSum * 0.85) + innerArcLine * 0.55);
+        float poolTotal = outerPoolSum + innerPoolSum * 0.85;
+        col += warmGlow * min(poolTotal, 1.45) * (0.072 + 0.064 * grazing);
+        col += vec3(0.052, 0.036, 0.024) * mainPool * 0.44;
+
+        // 双侧弧形墙脚微亮引导线，强化左右通道透视
+        float outerArcLine = exp(-pow((distOuter - 0.09) / 0.065, 2.0)) * 0.030;
+        float innerArcLine = exp(-pow((distInner - 0.09) / 0.065, 2.0)) * 0.028;
+        col += warmGlow * (
+          outerArcLine * (0.42 + outerPoolSum * 0.85) +
+          innerArcLine * (0.45 + innerPoolSum * 0.95)
+        );
 
         col *= outerContactAO * innerContactAO;
 
-        float ahead = vTheta - uCamTheta;
-        float farDim = 1.0 - smoothstep(1.15, 2.40, ahead);
-        float rearDim = 1.0 - smoothstep(0.70, 1.50, -ahead);
-        col = mix(abyss, col, clamp(farDim * rearDim, 0.08, 1.0));
+        float aheadDist = (vTheta - uCamTheta) * uCenterRadius;
+        float farDim = 1.0 - smoothstep(16.0, 36.0, aheadDist);
+        float rearDim = 1.0 - smoothstep(8.0, 18.0, -aheadDist);
+        col = mix(abyss, col, clamp(farDim * rearDim, 0.06, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -429,10 +488,6 @@ function createFloorMaterial(lightAngles, lightIntensities) {
   });
 }
 
-/**
- * 构建弧形圆柱墙面几何体（注意右手定则绕序，保证走廊内侧可见）
- * b1 - b0 沿 +T(θ)，t0 - b0 沿 +Up；(b1-b0)×(t0-b0) = +N_out（背离圆心）
- */
 function buildCurvedWallGeometry(radius, height, thetaMin, thetaMax, segments, faceInward) {
   const geom = new THREE.BufferGeometry();
   const cols = segments + 1;
@@ -467,10 +522,8 @@ function buildCurvedWallGeometry(radius, height, thetaMin, thetaMax, segments, f
     const b1 = (i + 1) * 2;
     const t1 = b1 + 1;
     if (faceInward) {
-      // 外弧墙法线指向圆心 N_in（朝向走廊内部）
       indices.push(b0, t1, b1, b0, t0, t1);
     } else {
-      // 内弧墙法线背离圆心 N_out（朝向走廊内部）
       indices.push(b0, b1, t1, b0, t1, t0);
     }
   }
@@ -482,9 +535,6 @@ function buildCurvedWallGeometry(radius, height, thetaMin, thetaMax, segments, f
   return geom;
 }
 
-/**
- * 构建弧形地面/顶棚圆环几何体
- */
 function buildCurvedRingGeometry(rInner, rOuter, y, thetaMin, thetaMax, segments, faceUp) {
   const geom = new THREE.BufferGeometry();
   const cols = segments + 1;
@@ -533,7 +583,7 @@ function buildCurvedRingGeometry(rInner, rOuter, y, thetaMin, thetaMax, segments
 }
 
 /**
- * 绘制画框下方两行高清展签（按真实字体测量，四周留足安全内边距，防首尾字及笔画截断）
+ * 绘制画框下方两行高清展签（统一现代无衬线体，斜视与远景下笔画清晰不细碎）
  */
 function drawPlaqueCanvas(canvas, issue, isCompactPortrait) {
   const W = canvas.width;
@@ -544,19 +594,20 @@ function drawPlaqueCanvas(canvas, issue, isCompactPortrait) {
   const metaLine = `${issue.number} · ${issue.date}`;
   const titleLine = issue.theme;
 
-  const serifStack = '"Noto Serif SC", "Noto Serif CJK SC", "Source Serif 4", "Songti SC", "STSong", Georgia, serif';
-  const monoStack = '"JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+  const sansStack =
+    '"Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
+  const monoStack =
+    '"JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 
-  // 紧凑画布 (1600×216)：既让桌面主标题等效 ~22-25px、手机主标题 ~18-20px，又无多余透明下边距
-  let metaSize = isCompactPortrait ? 48 : 38;
-  let titleSize = isCompactPortrait ? 86 : 70;
+  let metaSize = isCompactPortrait ? 52 : 42;
+  let titleSize = isCompactPortrait ? 92 : 76;
 
-  const maxTextWidth = W * 0.82;
-  ctx.font = `600 ${titleSize}px ${serifStack}`;
+  const maxTextWidth = W * 0.84;
+  ctx.font = `600 ${titleSize}px ${sansStack}`;
   let measuredTitle = ctx.measureText(titleLine);
-  while (measuredTitle.width > maxTextWidth && titleSize > 44) {
+  while (measuredTitle.width > maxTextWidth && titleSize > 48) {
     titleSize -= 2;
-    ctx.font = `600 ${titleSize}px ${serifStack}`;
+    ctx.font = `600 ${titleSize}px ${sansStack}`;
     measuredTitle = ctx.measureText(titleLine);
   }
 
@@ -569,30 +620,30 @@ function drawPlaqueCanvas(canvas, issue, isCompactPortrait) {
   const metaDesc = metaMetrics.actualBoundingBoxDescent || metaSize * 0.22;
   const metaH = metaAsc + metaDesc;
 
-  ctx.font = `600 ${titleSize}px ${serifStack}`;
+  ctx.font = `600 ${titleSize}px ${sansStack}`;
   const titleMetrics = ctx.measureText(titleLine);
   const titleAsc = titleMetrics.actualBoundingBoxAscent || titleSize * 0.86;
   const titleDesc = titleMetrics.actualBoundingBoxDescent || titleSize * 0.18;
   const titleH = titleAsc + titleDesc;
 
-  const gap = isCompactPortrait ? 26 : 24;
+  const gap = isCompactPortrait ? 24 : 22;
   const totalH = metaH + gap + titleH;
-  const topY = Math.max(16, (H - totalH) * 0.48);
+  const topY = Math.max(14, (H - totalH) * 0.48);
 
   ctx.font = `500 ${metaSize}px ${monoStack}`;
   ctx.fillStyle = '#ABA295';
   ctx.fillText(metaLine, W * 0.5, topY + metaAsc);
 
-  ctx.font = `600 ${titleSize}px ${serifStack}`;
+  ctx.font = `600 ${titleSize}px ${sansStack}`;
   ctx.fillStyle = '#FBF5EA';
   ctx.fillText(titleLine, W * 0.5, topY + metaH + gap + titleAsc);
 }
 
-/** 绘制贴在哑光背板中央的空位状态文字 */
+/** 绘制哑光背板中央的空位状态文字（无衬线体） */
 function drawReservedLabelCanvas(canvas, labelText) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.font = '500 76px "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif';
+  ctx.font = '500 72px "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif';
   ctx.fillStyle = '#B5ACA0';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -600,27 +651,30 @@ function drawReservedLabelCanvas(canvas, labelText) {
 }
 
 /**
- * 构建已刊画框组件（16:9 完整原图零裁切 + 实体厚度暗框 + 曲墙背托 + 下方两行展签）
+ * 构建已刊画框组件（支持 outer 外墙 / inner 内墙双侧布展，16:9 原图零裁切 + 无衬线展签）
  */
-function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTextureReady) {
+function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, onTextureReady) {
+  const mountR = computeFrameMountRadius(side, FRAME_W, ARCH.frameDepth);
   const group = new THREE.Group();
   group.position.set(
-    OUTER_FRAME_CENTER_R * Math.cos(theta),
+    mountR * Math.cos(theta),
     ARCH.frameCenterY,
-    -OUTER_FRAME_CENTER_R * Math.sin(theta)
+    -mountR * Math.sin(theta)
   );
-  group.rotation.y = theta - Math.PI * 0.5;
+  group.rotation.y = computeWallRotationY(side, theta);
 
-  // 1. 曲墙背托（衔接画框与弧墙之间的弦高缝隙，避免侧面悬空或穿墙）
+  // 1. 曲墙背托
   const mountMat = new THREE.MeshBasicMaterial({ color: 0x0b0a09 });
+  const mountW = side === 'inner' ? FRAME_W * 0.60 : FRAME_W - 0.36;
+  const mountD = side === 'inner' ? 0.08 : 0.14;
   const mountMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(FRAME_W - 0.52, FRAME_H - 0.24, 0.34),
+    new THREE.BoxGeometry(mountW, FRAME_H - 0.22, mountD),
     mountMat
   );
-  mountMesh.position.z = -0.20;
+  mountMesh.position.z = -(ARCH.frameDepth * 0.5 + mountD * 0.5 - 0.01);
   group.add(mountMesh);
 
-  // 2. 实体暗色细边框箱体（斜视可见立体厚度）
+  // 2. 实体暗色细边框箱体
   const frameMat = new THREE.MeshStandardMaterial({
     color: 0x1e1b18,
     roughness: 0.72,
@@ -634,7 +688,7 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
   );
   group.add(chassisMesh);
 
-  // 3. 四条独立外框线条（严格包在 16:9 原图四边之外，不压海报哪怕 1 像素）
+  // 3. 四条外框线条（严格包在 16:9 原图之外，不压海报）
   const lipMat = new THREE.MeshStandardMaterial({
     color: 0x2c2722,
     roughness: 0.55,
@@ -643,7 +697,7 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
     emissiveIntensity: 0.5,
   });
   const border = ARCH.frameBorder;
-  const lipDepth = 0.020;
+  const lipDepth = 0.018;
   const lipZ = ARCH.frameDepth * 0.5 + lipDepth * 0.5;
 
   const topRail = new THREE.Mesh(new THREE.BoxGeometry(FRAME_W, border, lipDepth), lipMat);
@@ -662,7 +716,7 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
   rightRail.position.set((ARCH.posterWidth + border) * 0.5, 0, lipZ);
   group.add(rightRail);
 
-  // 4. 完整原图 16:9 海报面（保持原图色彩，不受暖灯偏黄、纸边不过曝）
+  // 4. 完整原图 16:9 海报面
   const posterTex = textureLoader.load(issue.posterFull, () => {
     if (onTextureReady) onTextureReady();
   });
@@ -681,13 +735,13 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
     posterMat
   );
   posterMesh.position.z = ARCH.frameDepth * 0.5 + 0.004;
-  posterMesh.userData = { issueId: issue.id, interactive: true };
+  posterMesh.userData = { issueId: issue.id, interactive: true, wallSide: side };
   group.add(posterMesh);
 
-  // 5. 画框下方两行高清展签（紧凑高度，紧随画框下方留出清晰间距）
+  // 5. 画框下方两行高清无衬线展签
   const plaqueCanvas = document.createElement('canvas');
   plaqueCanvas.width = 1600;
-  plaqueCanvas.height = 216;
+  plaqueCanvas.height = 224;
   drawPlaqueCanvas(plaqueCanvas, issue, false);
 
   const plaqueTex = new THREE.CanvasTexture(plaqueCanvas);
@@ -707,23 +761,24 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
     toneMapped: false,
   });
   const plaqueMesh = new THREE.Mesh(new THREE.PlaneGeometry(plaqueW, plaqueH), plaqueMat);
-  plaqueMesh.position.set(0, -FRAME_H * 0.5 - 0.11 - plaqueH * 0.5, ARCH.frameDepth * 0.5 + 0.006);
-  plaqueMesh.userData = { issueId: issue.id, interactive: true };
+  plaqueMesh.position.set(0, -FRAME_H * 0.5 - 0.10 - plaqueH * 0.5, ARCH.frameDepth * 0.5 + 0.006);
+  plaqueMesh.userData = { issueId: issue.id, interactive: true, wallSide: side };
   group.add(plaqueMesh);
 
-  // 6. 统一交互热区（覆盖画框与展签）
-  const hitW = FRAME_W + 0.18;
-  const hitH = FRAME_H + 0.14 + plaqueH;
+  // 6. 统一交互热区
+  const hitW = FRAME_W + 0.16;
+  const hitH = FRAME_H + 0.12 + plaqueH;
   const hitMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(hitW, hitH),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitMesh.position.set(0, -(0.14 + plaqueH) * 0.5, ARCH.frameDepth * 0.5 + 0.02);
-  hitMesh.userData = { issueId: issue.id, interactive: true };
+  hitMesh.position.set(0, -(0.12 + plaqueH) * 0.5, ARCH.frameDepth * 0.5 + 0.02);
+  hitMesh.userData = { issueId: issue.id, interactive: true, wallSide: side };
   group.add(hitMesh);
 
   return {
     type: 'issue',
+    side,
     issue,
     theta,
     group,
@@ -736,7 +791,7 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
     lipMat,
     frameMat,
     hitMesh,
-    worldNormal: new THREE.Vector3(-Math.cos(theta), 0, Math.sin(theta)),
+    worldNormal: computeWallNormal(side, theta),
     worldCenter: group.position.clone(),
     lastCompactMode: false,
     redrawPlaque(isCompactPortrait) {
@@ -748,41 +803,46 @@ function buildIssueExhibit(issue, theta, maxAnisotropy, textureLoader, onTexture
 }
 
 /**
- * 构建预留空位（暗金属极细边框 + #141210 哑光背板 + 仅近处清晰显示「待刊空位」）
+ * 构建预留空位（略缩尺寸，无期号、无日期、无链接）
  */
-function buildReservedExhibit(slot, theta, maxAnisotropy) {
-  const width = 3.0;
-  const height = 1.58;
-  const border = 0.04;
+function buildReservedExhibit(slot, theta, side, maxAnisotropy) {
+  const width = 2.55;
+  const height = 2.55 * (9 / 16); // 1.434
+  const border = 0.036;
+  const depth = 0.065;
   const frameWidth = width + 2 * border;
   const frameHeight = height + 2 * border;
-  const radius = Math.sqrt((ARCH.outerRadius - ARCH.wallClearance) ** 2 - (frameWidth / 2) ** 2);
+  const radius = computeFrameMountRadius(side, frameWidth, depth);
+
   const group = new THREE.Group();
   group.position.set(
     radius * Math.cos(theta),
     ARCH.frameCenterY,
     -radius * Math.sin(theta)
   );
-  group.rotation.y = theta - Math.PI * 0.5;
+  group.rotation.y = computeWallRotationY(side, theta);
 
+  const mountD = side === 'inner' ? 0.07 : 0.12;
   const mountMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(frameWidth - 0.42, frameHeight - 0.24, 0.24),
+    new THREE.BoxGeometry(frameWidth * 0.65, frameHeight - 0.18, mountD),
     new THREE.MeshBasicMaterial({ color: 0x0a0908 })
   );
-  mountMesh.position.z = -0.14;
+  mountMesh.position.z = -(depth * 0.5 + mountD * 0.5 - 0.01);
   group.add(mountMesh);
 
   const frameBox = new THREE.Mesh(
-    new THREE.BoxGeometry(frameWidth, frameHeight, 0.07),
-    new THREE.MeshBasicMaterial({ color: 0x211d19 })
+    new THREE.BoxGeometry(frameWidth, frameHeight, depth),
+    new THREE.MeshBasicMaterial({ color: 0x24201b })
   );
+  frameBox.userData = { wallSide: side };
   group.add(frameBox);
 
   const backplateMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({ color: 0x141210, toneMapped: false })
+    new THREE.MeshBasicMaterial({ color: 0x151311, toneMapped: false })
   );
-  backplateMesh.position.z = 0.038;
+  backplateMesh.position.z = depth * 0.5 + 0.004;
+  backplateMesh.userData = { wallSide: side };
   group.add(backplateMesh);
 
   const labelCanvas = document.createElement('canvas');
@@ -799,23 +859,24 @@ function buildReservedExhibit(slot, theta, maxAnisotropy) {
     depthWrite: false,
     toneMapped: false,
   });
-  const labelWidth = 1.56;
+  const labelWidth = 1.38;
   const labelMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(labelWidth, labelWidth * labelCanvas.height / labelCanvas.width),
+    new THREE.PlaneGeometry(labelWidth, (labelWidth * labelCanvas.height) / labelCanvas.width),
     labelMat
   );
-  labelMesh.position.z = 0.042;
+  labelMesh.position.z = depth * 0.5 + 0.008;
   group.add(labelMesh);
 
   return {
     type: 'reserved',
+    side,
     slot,
     theta,
     group,
     backplateMesh,
     labelMesh,
     labelMat,
-    worldNormal: new THREE.Vector3(-Math.cos(theta), 0, Math.sin(theta)),
+    worldNormal: computeWallNormal(side, theta),
     worldCenter: group.position.clone(),
     redrawLabel() {
       drawReservedLabelCanvas(labelCanvas, slot.labelText);
@@ -825,108 +886,154 @@ function buildReservedExhibit(slot, theta, maxAnisotropy) {
 }
 
 /**
- * 依据视口比例与当前停靠点夹角求解相机机位
- * - 桌面端：左侧素面内弧墙与弯道洗墙光，右侧完整展示已刊海报
- * - 手机竖屏：更正对第 1 期，横幅海报在屏中偏上完整展开 (70%-82%)，上下保留暗顶射灯与弯道地面
- * - 手机横屏：按可用高度重算构图，确保画框与展签在紧凑顶部/底部控制之间完整呈现
+ * 构建贴合弧墙的低亮度建筑展框（沿壁面弧度贴合绘制，零转角穿出；无文字、无虚构期号）
  */
-function solveCameraPose(focusTheta, reservedApproach, vw, vh) {
+function buildArchitecturalBay(theta, side, opacityScale = 1.0) {
+  const width = 2.18;
+  const height = 2.18 * (9 / 16); // 1.226
+  const border = 0.042;
+  const frameWidth = width + 2 * border;
+  const frameHeight = height + 2 * border;
+
+  const baseR = side === 'inner' ? ARCH.innerRadius + 0.012 : ARCH.outerRadius - 0.012;
+  const panelR = side === 'inner' ? ARCH.innerRadius + 0.020 : ARCH.outerRadius - 0.020;
+  const faceInward = side !== 'inner';
+
+  const halfFrameAng = (frameWidth * 0.5) / baseR;
+  const halfPanelAng = (width * 0.5) / panelR;
+
+  const group = new THREE.Group();
+
+  const rimColor = new THREE.Color(0x2d2721).multiplyScalar(0.68 + 0.32 * opacityScale);
+  const panelColor = new THREE.Color(0x141210).multiplyScalar(0.75 + 0.25 * opacityScale);
+
+  const frameGeom = buildCurvedWallGeometry(
+    baseR,
+    frameHeight,
+    theta - halfFrameAng,
+    theta + halfFrameAng,
+    12,
+    faceInward
+  );
+  const frameMesh = new THREE.Mesh(
+    frameGeom,
+    new THREE.MeshBasicMaterial({ color: rimColor })
+  );
+  frameMesh.position.y = ARCH.frameCenterY - frameHeight * 0.5;
+  frameMesh.userData = { wallSide: side };
+  group.add(frameMesh);
+
+  const panelGeom = buildCurvedWallGeometry(
+    panelR,
+    height,
+    theta - halfPanelAng,
+    theta + halfPanelAng,
+    12,
+    faceInward
+  );
+  const panelMesh = new THREE.Mesh(
+    panelGeom,
+    new THREE.MeshBasicMaterial({ color: panelColor, toneMapped: false })
+  );
+  panelMesh.position.y = ARCH.frameCenterY - height * 0.5;
+  panelMesh.userData = { wallSide: side };
+  group.add(panelMesh);
+
+  return {
+    type: 'arch-bay',
+    side,
+    theta,
+    group,
+    frameMesh,
+    panelMesh,
+    worldCenter: new THREE.Vector3(
+      panelR * Math.cos(theta),
+      ARCH.frameCenterY,
+      -panelR * Math.sin(theta)
+    ),
+  };
+}
+
+/**
+ * 基于走廊几何路径求解相机机位（Codex 方案 + 渲染实测微调）
+ * - 手机竖屏：camR ≈ 40.55，camY ≈ 1.76，左偏 4.5°，轻俯 2°，HFOV ≈ 54°（两侧墙与前方通道均衡）
+ * - 电脑端：camR ≈ 40.0，camY ≈ 1.80，左偏 6°，HFOV ≈ 76°（走廊纵深居中展开，右侧呈现作品）
+ * - 手机短横屏：camR ≈ 40.0，camY ≈ 1.80，左偏 5°，HFOV ≈ 76°
+ */
+function solveCameraPose(focusTheta, vw, vh) {
   const aspect = vw / Math.max(1, vh);
   const isPortrait = aspect < 0.85;
   const isShortLandscape = !isPortrait && vh <= 500;
 
-  let deltaThetaDeg;
-  let camR;
-  let targetWidthFrac;
-  let targetScreenX;
-  let targetScreenY;
-  let minVFov;
-  let maxVFov;
+  const centerR = ARCH.centerRadius;
+
+  let lateralOffset;
+  let backDistance;
+  let yawDeg;
+  let pitchDeg;
+  let camY;
+  let horizontalFov;
 
   if (isPortrait) {
-    // 手机竖屏：更正对第 1 期，左右安全边距均衡 >= 9%，投影宽 72%-76%，上下完整呈现射灯与弯道地面
-    deltaThetaDeg = 24.5;
-    camR = 8.15;
-    targetWidthFrac = vh < 700 ? 0.70 : 0.725;
-    targetScreenX = vh < 700 ? 0.452 : 0.448;
-    targetScreenY = vh < 700 ? 0.425 : 0.435;
-    minVFov = 58;
-    maxVFov = 85;
+    lateralOffset = 0.55;
+    backDistance = 5.3;
+    yawDeg = -4.5;
+    pitchDeg = -2.0;
+    camY = 1.76;
+    horizontalFov = 54;
   } else if (isShortLandscape) {
-    // 手机横屏（如 667×375）：压缩垂直占比并保持左侧弯道与内弧墙层次，与顶栏外链及底部控制均留足间距
-    deltaThetaDeg = 31.0;
-    camR = 8.65;
-    targetWidthFrac = 0.315;
-    targetScreenX = 0.61;
-    targetScreenY = 0.435;
-    minVFov = 50;
-    maxVFov = 58;
+    lateralOffset = 0.0;
+    backDistance = 5.35;
+    yawDeg = -5.0;
+    pitchDeg = 0;
+    camY = 1.80;
+    horizontalFov = 76;
   } else {
-    // 桌面端（1280×800 / 1440×900 / 1920×1080）：
-    // 相机贴近素面内弧墙，给首幅海报与前方弯道各自留出空间
-    deltaThetaDeg = 34;
-    camR = 8.35;
-    targetWidthFrac = aspect > 1.7 ? 0.365 : 0.382;
-    targetScreenX = 0.635;
-    targetScreenY = 0.453;
-    minVFov = 44;
-    maxVFov = 54;
+    lateralOffset = 0.0;
+    backDistance = 5.3;
+    yawDeg = -6.0;
+    pitchDeg = 0;
+    camY = 1.80;
+    horizontalFov = 76;
   }
 
-  targetScreenX = lerp(targetScreenX, isPortrait ? 0.47 : 0.61, reservedApproach);
-  targetScreenY = lerp(targetScreenY, 0.45, reservedApproach);
+  const camR = centerR + lateralOffset;
+  const camTheta = focusTheta - backDistance / centerR;
 
-  const camTheta = focusTheta - deltaThetaDeg * DEG;
   const cx = camR * Math.cos(camTheta);
   const cz = -camR * Math.sin(camTheta);
 
-  const fx = OUTER_FRAME_CENTER_R * Math.cos(focusTheta);
-  const fz = -OUTER_FRAME_CENTER_R * Math.sin(focusTheta);
+  // 沿走廊前进（+theta）单位切线与指向右侧外墙的径向单位向量
+  const tangentX = -Math.sin(camTheta);
+  const tangentZ = -Math.cos(camTheta);
+  const rightX = Math.cos(camTheta);
+  const rightZ = -Math.sin(camTheta);
 
-  const dx = fx - cx;
-  const dz = fz - cz;
-  const dist = Math.hypot(dx, dz);
-  const ufx = dx / dist;
-  const ufz = dz / dist;
+  const yaw = yawDeg * DEG;
+  const fwdX = tangentX * Math.cos(yaw) + rightX * Math.sin(yaw);
+  const fwdZ = tangentZ * Math.cos(yaw) + rightZ * Math.sin(yaw);
 
-  const nx = -Math.cos(focusTheta);
-  const nz = Math.sin(focusTheta);
-  const cosInc = clamp((-ufx) * nx + (-ufz) * nz, 0.50, 1.0);
+  const lookDist = 10;
+  const lookY = camY + lookDist * Math.tan(pitchDeg * DEG);
 
-  const apparentW = ARCH.posterWidth * cosInc;
-  let tanHalfH = apparentW / (2 * dist * targetWidthFrac);
-  let tanHalfV = tanHalfH / aspect;
-  let vFovDeg = (2 * Math.atan(tanHalfV)) / DEG;
-
-  vFovDeg = clamp(vFovDeg, minVFov, maxVFov);
-  tanHalfV = Math.tan((vFovDeg * DEG) * 0.5);
-  tanHalfH = tanHalfV * aspect;
-
-  // 水平偏航角 α：精确控制焦点画框的横向屏幕落点，并严格维持水平视平线
-  const ndcX = 2 * targetScreenX - 1;
-  const alpha = Math.atan(ndcX * tanHalfH);
-  const cosA = Math.cos(alpha);
-  const sinA = Math.sin(alpha);
-  const fwdX = ufx * cosA + ufz * sinA;
-  const fwdZ = -ufx * sinA + ufz * cosA;
-
-  const zCam = dist * cosA;
-  const ndcY = 1 - 2 * targetScreenY;
-  const camY = clamp(ARCH.frameCenterY - ndcY * zCam * tanHalfV, 1.40, 2.20);
+  const vFov = (2 * Math.atan(Math.tan(horizontalFov * DEG * 0.5) / aspect)) / DEG;
 
   return {
     position: new THREE.Vector3(cx, camY, cz),
-    lookAt: new THREE.Vector3(cx + fwdX * 10, camY, cz + fwdZ * 10),
-    vFov: vFovDeg,
+    lookAt: new THREE.Vector3(cx + fwdX * lookDist, lookY, cz + fwdZ * lookDist),
+    vFov,
+    hFov: horizontalFov,
+    camR,
+    camY,
+    yawDeg,
+    pitchDeg,
+    backDistance,
     camTheta,
     isPortrait,
     isShortLandscape,
   };
 }
 
-/**
- * 投影网格四个前角到 2D 屏幕像素坐标
- */
 function measureMeshScreenBounds(mesh, camera, vw, vh) {
   const geom = mesh.geometry;
   if (!geom.boundingBox) geom.computeBoundingBox();
@@ -1020,43 +1127,55 @@ function initGallery() {
   canvasWrap.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(48, 1, 0.15, 95);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.15, 130);
 
   const ambLight = new THREE.AmbientLight(0xfff1dc, 1.15);
   scene.add(ambLight);
   const rimLight = new THREE.DirectionalLight(0xffe8c8, 0.9);
-  rimLight.position.set(8, 12, 6);
+  rimLight.position.set(16, 18, 12);
   scene.add(rimLight);
 
-  const slotStep = ARCH.slotStepDeg * DEG;
-  const issueAngles = ISSUES.map((_, idx) => ARCH.slotStartDeg * DEG + idx * slotStep);
-  const lastIssueAngle = issueAngles.at(-1);
-  const reservedAngles = RESERVED_SLOTS.map((_, idx) =>
-    lastIssueAngle + ARCH.reservedGapDeg * DEG + idx * slotStep
-  );
-  const stopAngles = issueAngles.concat(reservedAngles.slice(0, 1));
+  // 按中心线行走距离换算角度（R=40 时 5.0 单位 ≈ 7.16°）
+  const slotStep = ARCH.slotSpacing / ARCH.centerRadius;
+  const reservedStep = ARCH.reservedSpacing / ARCH.centerRadius;
+  const slotStartRad = ARCH.slotStartDeg * DEG;
 
-  // 最后一幅作品与空位之间保留一盏纯建筑洗墙灯，入口先看到弯道。
+  const issueAngles = ISSUES.map((_, idx) => slotStartRad + idx * slotStep);
+  const issueSides = ISSUES.map((_, idx) => (idx % 2 === 0 ? 'outer' : 'inner'));
+  const lastIssueAngle = issueAngles.at(-1);
+
+  const reservedAngles = RESERVED_SLOTS.map((_, idx) =>
+    lastIssueAngle + reservedStep + idx * slotStep
+  );
+  // 只有 1 期时将唯一预留空位放在外墙（前进一格可见且两端不裁切），左侧以建筑展框与洗墙光建立双侧层次
+  const reservedSides = RESERVED_SLOTS.map((_, idx) => {
+    if (ISSUES.length === 1 && idx === 0) return 'outer';
+    return (ISSUES.length + idx) % 2 === 0 ? 'outer' : 'inner';
+  });
+
+  const stopAngles = issueAngles.concat(reservedAngles.slice(0, 1));
   const lastExhibitAngle = reservedAngles.at(-1) ?? lastIssueAngle;
-  const extraBays = [0.24, 0.17, 0.11];
+  const thetaMax = Math.max(ARCH.thetaMax, lastExhibitAngle + 75 * DEG);
+
+  // 外墙射灯序列（按行走距离 slotStep 等距排布，无重复叠灯）
+  const outerFarDecays = [0.40, 0.31, 0.23, 0.17, 0.12, 0.08];
   const outerLightAngles = [
     issueAngles[0] - slotStep,
     ...issueAngles,
-    lastIssueAngle + slotStep,
     ...reservedAngles,
-    ...extraBays.map((_, idx) => lastExhibitAngle + (idx + 1) * slotStep),
+    ...outerFarDecays.map((_, idx) => lastExhibitAngle + (idx + 1) * slotStep),
   ];
   const outerLightIntensities = [
-    0.22,
-    ...issueAngles.map(() => 1.0),
-    0.38,
-    ...reservedAngles.map(() => 0.32),
-    ...extraBays,
+    0.24,
+    ...issueAngles.map((_, idx) => (issueSides[idx] === 'outer' ? 1.0 : 0.44)),
+    ...reservedAngles.map(() => 0.48),
+    ...outerFarDecays,
   ];
 
-  // 内弧墙克制建筑洗墙光（无框，勾勒左墙弯曲围合）
-  const innerLightAngles = [10, 32, 60, 88, 116, 144].map((d) => d * DEG);
-  const innerLightIntensities = [0.43, 0.33, 0.28, 0.22, 0.14, 0.09];
+  // 内墙射灯序列（按行走距离 slotStep 与外墙错开半个展位，构建双侧连续纵深）
+  const innerBayOffsets = [-1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
+  const innerLightAngles = innerBayOffsets.map((k) => slotStartRad + k * slotStep);
+  const innerLightIntensities = [0.24, 0.56, 0.52, 0.44, 0.35, 0.27, 0.20, 0.14, 0.09];
 
   // 1. 外弧墙（右墙）
   const outerWallMat = createOuterWallMaterial(outerLightAngles, outerLightIntensities);
@@ -1065,12 +1184,13 @@ function initGallery() {
       ARCH.outerRadius,
       ARCH.wallHeight,
       ARCH.thetaMin,
-      ARCH.thetaMax,
+      thetaMax,
       ARCH.arcSegments,
       true
     ),
     outerWallMat
   );
+  outerWallMesh.userData = { wallSide: 'outer' };
   scene.add(outerWallMesh);
 
   // 2. 内弧墙（左墙）
@@ -1080,38 +1200,45 @@ function initGallery() {
       ARCH.innerRadius,
       ARCH.wallHeight,
       ARCH.thetaMin,
-      ARCH.thetaMax,
+      thetaMax,
       ARCH.arcSegments,
       false
     ),
     innerWallMat
   );
+  innerWallMesh.userData = { wallSide: 'inner' };
   scene.add(innerWallMesh);
 
-  // 3. 地面（微反光暗厅磨石）
-  const floorMat = createFloorMaterial(outerLightAngles, outerLightIntensities);
+  // 3. 地面（双侧灯光光斑 + 墙脚透视引导线）
+  const floorMat = createFloorMaterial(
+    outerLightAngles,
+    outerLightIntensities,
+    innerLightAngles,
+    innerLightIntensities
+  );
   const floorMesh = new THREE.Mesh(
     buildCurvedRingGeometry(
       ARCH.innerRadius - 0.15,
       ARCH.outerRadius + 0.15,
       0,
       ARCH.thetaMin,
-      ARCH.thetaMax,
+      thetaMax,
       ARCH.arcSegments,
       true
     ),
     floorMat
   );
+  floorMesh.userData = { wallSide: 'floor' };
   scene.add(floorMesh);
 
-  // 4. 暗顶（#090807 无缝围合）
+  // 4. 暗顶
   const ceilingMesh = new THREE.Mesh(
     buildCurvedRingGeometry(
       ARCH.innerRadius - 0.3,
       ARCH.outerRadius + 0.3,
       ARCH.wallHeight,
       ARCH.thetaMin,
-      ARCH.thetaMax,
+      thetaMax,
       ARCH.arcSegments,
       false
     ),
@@ -1119,27 +1246,53 @@ function initGallery() {
   );
   scene.add(ceilingMesh);
 
-  // 5. 挂载已刊作品与预留空位
+  // 5. 挂载已刊作品、预留空位与低亮度建筑展框
   const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
   const textureLoader = new THREE.TextureLoader();
 
   const issueExhibits = [];
   const reservedExhibits = [];
+  const archBays = [];
   const interactiveMeshes = [];
+  const wallRayTargets = [outerWallMesh, innerWallMesh];
 
   ISSUES.forEach((issue, idx) => {
-    const exhibit = buildIssueExhibit(issue, issueAngles[idx], maxAnisotropy, textureLoader, () => {
-      needsRender = true;
-    });
+    const exhibit = buildIssueExhibit(
+      issue,
+      issueAngles[idx],
+      issueSides[idx],
+      maxAnisotropy,
+      textureLoader,
+      () => {
+        needsRender = true;
+      }
+    );
     scene.add(exhibit.group);
     issueExhibits.push(exhibit);
     interactiveMeshes.push(exhibit.hitMesh);
+    wallRayTargets.push(exhibit.hitMesh);
   });
 
   RESERVED_SLOTS.forEach((slot, idx) => {
-    const exhibit = buildReservedExhibit(slot, reservedAngles[idx], maxAnisotropy);
+    const exhibit = buildReservedExhibit(
+      slot,
+      reservedAngles[idx],
+      reservedSides[idx],
+      maxAnisotropy
+    );
     scene.add(exhibit.group);
     reservedExhibits.push(exhibit);
+    wallRayTargets.push(exhibit.backplateMesh);
+  });
+
+  // 左侧内墙中景设置两处贴弧低亮度建筑展框（无文字、无虚构内容），右侧远景以连续锥形射灯延伸纵深
+  const innerArchOffsets = [0.6, 1.7];
+  innerArchOffsets.forEach((k, idx) => {
+    const theta = slotStartRad + k * slotStep;
+    const bay = buildArchitecturalBay(theta, 'inner', Math.max(0.45, 0.92 - idx * 0.22));
+    scene.add(bay.group);
+    archBays.push(bay);
+    wallRayTargets.push(bay.panelMesh);
   });
 
   if (document.fonts && document.fonts.ready) {
@@ -1190,9 +1343,14 @@ function initGallery() {
   let hoverBoost = 0;
   let viewerOpen = false;
   let lastTriggerEl = null;
-  let wheelSnapTimer = null;
   let needsRender = true;
   let lastViewport = { w: window.innerWidth, h: window.innerHeight };
+  let lastPose = null;
+  let lastDragMeta = {
+    mode: 'start-wall-follow',
+    startWallSide: 'outer',
+    horizontalSign: 1,
+  };
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -1209,8 +1367,8 @@ function initGallery() {
   }
 
   function updateHudControls() {
-    const atStart = targetT === 0;
-    const atEnd = targetT === MAX_STOP;
+    const atStart = targetT <= 0.001;
+    const atEnd = targetT >= MAX_STOP - 0.001;
 
     if (prevBtn) {
       prevBtn.disabled = atStart;
@@ -1228,43 +1386,32 @@ function initGallery() {
       } else {
         hudHintEl.classList.remove('is-end');
         hudHintEl.textContent = isTouchLikeViewport()
-          ? '滑动前进 · 轻触海报查看'
-          : '滚动或拖动前进 · 点击海报查看';
+          ? '滑动漫游 · 轻触海报查看'
+          : '拖动或滚轮漫游 · 点击海报查看';
       }
     }
   }
 
-  function clearWheelSnap() {
-    window.clearTimeout(wheelSnapTimer);
-    wheelSnapTimer = null;
-  }
-
-  function setTravelTarget(value) {
+  function setTravelTarget(value, immediate = false) {
     targetT = clamp(value, 0, MAX_STOP);
+    if (immediate) {
+      currentT = targetT;
+    }
     updateHudControls();
     needsRender = true;
   }
 
-  function snapToNearestStop(biasDirection = 0) {
-    let dest;
-    if (biasDirection > 0 && targetT > 0.16) {
-      dest = Math.min(MAX_STOP, Math.ceil(targetT));
-    } else if (biasDirection < 0 && targetT < MAX_STOP - 0.16) {
-      dest = Math.max(0, Math.floor(targetT));
-    } else {
-      dest = Math.round(targetT);
-    }
-    setTravelTarget(dest);
-  }
-
   function goToStop(stopIdx) {
     if (viewerOpen) return;
-    clearWheelSnap();
-    setTravelTarget(stopIdx);
+    setTravelTarget(stopIdx, false);
   }
 
   function stepToStop(direction) {
-    const stopIdx = direction > 0 ? Math.floor(targetT) + 1 : Math.ceil(targetT) - 1;
+    const eps = 0.02;
+    const stopIdx =
+      direction > 0
+        ? Math.floor(targetT + eps) + 1
+        : Math.ceil(targetT - eps) - 1;
     goToStop(stopIdx);
   }
 
@@ -1276,12 +1423,11 @@ function initGallery() {
     const issue = ISSUES[issueIndex];
     if (viewerOpen || !issue || !viewerEl) return;
 
-    clearWheelSnap();
     lastTriggerEl = triggerEl || document.activeElement;
     viewerOpen = true;
     hoveredIssueId = null;
     renderer.domElement.style.cursor = 'default';
-    setTravelTarget(currentT);
+    setTravelTarget(currentT, true);
 
     if (viewerIndexEl) {
       viewerIndexEl.textContent = `${formatTwoDigits(issueIndex + 1)} / ${formatTwoDigits(ISSUES.length)}`;
@@ -1351,11 +1497,16 @@ function initGallery() {
     }
   });
 
-  function hitTestInteractive(clientX, clientY) {
+  function setPointerNdc(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (rect.width <= 0 || rect.height <= 0) return false;
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    return true;
+  }
+
+  function hitTestInteractive(clientX, clientY) {
+    if (!setPointerNdc(clientX, clientY)) return null;
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(interactiveMeshes, false);
     if (hits.length > 0 && hits[0].object.userData?.interactive) {
@@ -1364,6 +1515,33 @@ function initGallery() {
     return null;
   }
 
+  /**
+   * 判定起手触碰的是哪一侧墙面：
+   * - 右侧外墙/右侧海报（含默认中性地面区）：horizontalSign = +1（deltaStep = +dx / span）
+   *   → 手指左拖，右侧海报向左移；手指右拖，右侧海报向右移（严格跟手）
+   * - 左侧内墙/左侧展框：horizontalSign = -1（deltaStep = -dx / span）
+   *   → 手指左拖，左侧墙面向左移并前进；手指右拖，左侧墙面向右移并后退（左侧同样跟手）
+   */
+  function hitTestDragWallSide(clientX, clientY) {
+    if (!setPointerNdc(clientX, clientY)) {
+      return { startWallSide: 'outer', horizontalSign: 1 };
+    }
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(wallRayTargets, false);
+    if (hits.length > 0) {
+      const side = hits[0].object.userData?.wallSide;
+      if (side === 'inner') {
+        return { startWallSide: 'inner', horizontalSign: -1 };
+      }
+      if (side === 'outer') {
+        return { startWallSide: 'outer', horizontalSign: 1 };
+      }
+    }
+    // 未直接点到墙面（如地面/暗顶），默认保住右侧主海报跟手方向
+    return { startWallSide: 'neutral-outer', horizontalSign: 1 };
+  }
+
+  // 滚轮连续漫游：取消停止后的自动吸附，停在任意位置
   canvasWrap.addEventListener(
     'wheel',
     (e) => {
@@ -1373,14 +1551,7 @@ function initGallery() {
       const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
       const clamped = clamp(raw, -120, 120);
       if (clamped === 0) return;
-      const dir = Math.sign(clamped);
-      setTravelTarget(targetT + clamped * 0.0028);
-
-      clearWheelSnap();
-      wheelSnapTimer = window.setTimeout(() => {
-        wheelSnapTimer = null;
-        snapToNearestStop(dir);
-      }, 240);
+      setTravelTarget(targetT + clamped * 0.0018, false);
     },
     { passive: false }
   );
@@ -1397,12 +1568,16 @@ function initGallery() {
     isDrag: false,
     lockedAxis: null,
     startT: 0,
+    horizontalSign: 1,
+    startWallSide: 'outer',
     pressedIssueId: null,
   };
 
   canvasWrap.addEventListener('pointerdown', (e) => {
     if (viewerOpen || dragState.active) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const wallHit = hitTestDragWallSide(e.clientX, e.clientY);
 
     dragState.active = true;
     dragState.pointerId = e.pointerId;
@@ -1414,7 +1589,15 @@ function initGallery() {
     dragState.totalMove = 0;
     dragState.isDrag = false;
     dragState.lockedAxis = null;
+    dragState.startWallSide = wallHit.startWallSide;
+    dragState.horizontalSign = wallHit.horizontalSign;
     dragState.pressedIssueId = hitTestInteractive(e.clientX, e.clientY);
+
+    lastDragMeta = {
+      mode: 'start-wall-follow',
+      startWallSide: wallHit.startWallSide,
+      horizontalSign: wallHit.horizontalSign,
+    };
 
     try {
       canvasWrap.setPointerCapture(e.pointerId);
@@ -1445,8 +1628,8 @@ function initGallery() {
     const threshold = dragState.pointerType === 'touch' ? 10 : 6;
     if (!dragState.isDrag && dragState.totalMove > threshold) {
       dragState.isDrag = true;
-      dragState.startT = targetT;
-      clearWheelSnap();
+      targetT = currentT;
+      dragState.startT = currentT;
       hoveredIssueId = null;
       renderer.domElement.style.cursor = 'grabbing';
     }
@@ -1461,20 +1644,24 @@ function initGallery() {
       if (!dragState.lockedAxis) {
         dragState.lockedAxis = Math.abs(totalDy) >= Math.abs(totalDx) ? 'y' : 'x';
       }
-      const span = Math.max(220, Math.min(lastViewport.w, lastViewport.h) * 0.72);
-      deltaStep = dragState.lockedAxis === 'y' ? -dy / span : -dx / span;
+      const span = Math.max(280, Math.min(lastViewport.w, lastViewport.h) * 0.95);
+      // 纵向：上滑前进(-dy)，下滑后退；横向：按起手墙面锁定的跟手方向
+      deltaStep =
+        dragState.lockedAxis === 'y'
+          ? -dy / span
+          : (dragState.horizontalSign * dx) / span;
     } else {
-      const span = Math.max(300, lastViewport.w * 0.36);
-      deltaStep = -dx / span;
+      const span = Math.max(360, lastViewport.w * 0.45);
+      deltaStep = (dragState.horizontalSign * dx) / span;
     }
 
-    setTravelTarget(targetT + deltaStep);
+    // 拖动时 currentT 直接同步 targetT，消除跟手延迟
+    setTravelTarget(targetT + deltaStep, true);
   });
 
   function finishPointer(e, canceled) {
     if (!dragState.active || e.pointerId !== dragState.pointerId) return;
     const wasDrag = dragState.isDrag;
-    const movedT = targetT - dragState.startT;
     dragState.active = false;
     dragState.pointerId = null;
 
@@ -1485,9 +1672,12 @@ function initGallery() {
     if (viewerOpen) return;
 
     if (wasDrag) {
-      const bias = !canceled && Math.abs(movedT) > 0.12 ? Math.sign(movedT) : 0;
-      snapToNearestStop(bias);
+      // 取消松手吸附：停在当前松手位置并立即刷新画面
+      currentT = targetT;
+      updateHudControls();
       renderer.domElement.style.cursor = 'grab';
+      needsRender = true;
+      updateScene(performance.now());
       return;
     }
 
@@ -1583,13 +1773,17 @@ function initGallery() {
     lastTime = now;
 
     if (!viewerOpen) {
-      const diff = targetT - currentT;
-      if (Math.abs(diff) < 0.0006 || prefersReducedMotion) {
+      if (dragState.active && dragState.isDrag) {
         currentT = targetT;
       } else {
-        const smooth = 1 - Math.exp(-9.5 * dt);
-        currentT += diff * smooth;
-        needsRender = true;
+        const diff = targetT - currentT;
+        if (Math.abs(diff) < 0.0006 || prefersReducedMotion) {
+          currentT = targetT;
+        } else {
+          const smooth = 1 - Math.exp(-9.5 * dt);
+          currentT += diff * smooth;
+          needsRender = true;
+        }
       }
     }
 
@@ -1606,8 +1800,8 @@ function initGallery() {
     const stopIndex = Math.floor(currentT);
     const nextStopIndex = Math.min(stopIndex + 1, stopAngles.length - 1);
     const focusTheta = lerp(stopAngles[stopIndex], stopAngles[nextStopIndex], currentT - stopIndex);
-    const reservedApproach = clamp(currentT - (issueAngles.length - 1), 0, 1);
-    const pose = solveCameraPose(focusTheta, reservedApproach, w, h);
+    const pose = solveCameraPose(focusTheta, w, h);
+    lastPose = pose;
 
     camera.fov = pose.vFov;
     camera.aspect = w / Math.max(1, h);
@@ -1645,12 +1839,19 @@ function initGallery() {
     const toCam = new THREE.Vector3();
     reservedExhibits.forEach((ex) => {
       toCam.subVectors(camera.position, ex.worldCenter);
-      const angleVis = smoothstep(0.35, 0.55, toCam.normalize().dot(ex.worldNormal));
-      ex.labelMesh.scale.setScalar(pose.isShortLandscape ? 1.35 : 1);
+      const angleVis = smoothstep(0.16, 0.34, toCam.normalize().dot(ex.worldNormal));
+      ex.labelMesh.scale.setScalar(pose.isShortLandscape ? 1.25 : pose.isPortrait ? 1.15 : 1);
       const bounds = measureMeshScreenBounds(ex.labelMesh, camera, w, h);
-      const edge = Math.min(bounds.leftMarginRatio, bounds.rightMarginRatio, bounds.minY / h, 1 - bounds.maxY / h);
-      const sizeVis = smoothstep(68, 92, bounds.width);
-      ex.labelMat.opacity = bounds.allInFront ? angleVis * sizeVis * smoothstep(0.02, 0.07, edge) : 0;
+      const edge = Math.min(
+        bounds.leftMarginRatio,
+        bounds.rightMarginRatio,
+        bounds.minY / h,
+        1 - bounds.maxY / h
+      );
+      const minW = pose.isPortrait ? 24 : 52;
+      const maxW = pose.isPortrait ? 40 : 80;
+      const sizeVis = smoothstep(minW, maxW, bounds.width);
+      ex.labelMat.opacity = bounds.allInFront ? angleVis * sizeVis * smoothstep(0.01, 0.05, edge) : 0;
     });
 
     renderer.render(scene, camera);
@@ -1669,6 +1870,7 @@ function initGallery() {
     const { w, h } = getViewportSize();
     const issue0 = issueExhibits[0];
     const reserved0 = reservedExhibits[0];
+    const firstInnerBay = archBays.find((b) => b.side === 'inner');
     return {
       viewport: { w, h },
       currentT,
@@ -1676,11 +1878,35 @@ function initGallery() {
       maxStop: MAX_STOP,
       viewerOpen,
       publishedCount: ISSUES.length,
+      arch: {
+        centerRadius: ARCH.centerRadius,
+        innerRadius: ARCH.innerRadius,
+        outerRadius: ARCH.outerRadius,
+        corridorWidth: ARCH.corridorWidth,
+        slotSpacing: ARCH.slotSpacing,
+        slotStepDeg: Number((slotStep / DEG).toFixed(2)),
+        posterWidth: ARCH.posterWidth,
+        posterHeight: Number(ARCH.posterHeight.toFixed(3)),
+      },
+      camera: lastPose
+        ? {
+            camR: lastPose.camR,
+            camY: lastPose.camY,
+            yawDeg: lastPose.yawDeg,
+            pitchDeg: lastPose.pitchDeg,
+            hFov: lastPose.hFov,
+            vFov: Number(lastPose.vFov.toFixed(2)),
+            backDistance: lastPose.backDistance,
+            camThetaDeg: Number((lastPose.camTheta / DEG).toFixed(2)),
+          }
+        : null,
+      dragMeta: lastDragMeta,
       posterBounds: issue0 ? measureMeshScreenBounds(issue0.posterMesh, camera, w, h) : null,
       plaqueBounds: issue0 ? measureMeshScreenBounds(issue0.plaqueMesh, camera, w, h) : null,
       plaqueOpacity: issue0 ? issue0.plaqueMat.opacity : 0,
       reservedBounds: reserved0 ? measureMeshScreenBounds(reserved0.backplateMesh, camera, w, h) : null,
       reservedLabelOpacity: reserved0 && reserved0.labelMat ? reserved0.labelMat.opacity : 0,
+      innerBayBounds: firstInnerBay ? measureMeshScreenBounds(firstInnerBay.panelMesh, camera, w, h) : null,
       goToStopImmediate: (idx) => {
         targetT = clamp(idx, 0, MAX_STOP);
         currentT = targetT;

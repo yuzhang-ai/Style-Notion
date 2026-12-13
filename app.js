@@ -53,10 +53,10 @@
       try {
         await navigator.clipboard.writeText(hex);
         if (label) label.textContent = "已复制 " + hex;
-        btn.style.borderColor = "var(--accent)";
+        btn.style.background = "var(--accent-soft)";
         setTimeout(() => {
           if (label) label.textContent = prev;
-          btn.style.borderColor = "";
+          btn.style.background = "";
         }, 1400);
       } catch (_) {
         if (label) label.textContent = hex;

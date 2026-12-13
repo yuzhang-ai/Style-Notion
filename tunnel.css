@@ -17,7 +17,6 @@
   --line: rgba(251, 245, 234, 0.14);
   --line-strong: rgba(251, 245, 234, 0.28);
 
-  --font-serif: "Noto Serif SC", "Noto Serif CJK SC", "Source Serif 4", "Songti SC", "STSong", Georgia, serif;
   --font-sans: "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
@@ -151,10 +150,10 @@ button:focus-visible {
   gap: 9px;
   color: var(--ink-hi);
   text-decoration: none;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-weight: 600;
-  font-size: 16px;
-  letter-spacing: 0.04em;
+  font-size: 15px;
+  letter-spacing: 0.03em;
   white-space: nowrap;
   transition: color 180ms var(--ease);
 }
@@ -177,32 +176,6 @@ button:focus-visible {
   letter-spacing: 0.04em;
   color: var(--ink-2);
   white-space: nowrap;
-}
-
-.hud-sister {
-  pointer-events: auto;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  margin-inline-start: auto;
-  min-height: 36px;
-  padding: 4px 2px;
-  color: var(--ink-2);
-  text-decoration: none;
-  font-size: 13px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  transition: color 180ms var(--ease);
-}
-
-.hud-sister:hover {
-  color: var(--accent-hover);
-}
-
-.hud-sister-arrow {
-  font-size: 12px;
-  opacity: 0.85;
 }
 
 /* 键盘聚焦作品入口：默认视觉隐藏，键盘聚焦时于画廊下方清晰浮现 */
@@ -234,7 +207,7 @@ button:focus-visible {
 }
 
 /* =========================================================================
-   底部漫游控制条（固定居中，两侧细描边圆形按钮，禁用时保留位置）
+   底部漫游控制条（柔和实心面块按钮，去线框细描边）
    ========================================================================= */
 .hud-bottom {
   position: absolute;
@@ -264,26 +237,31 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 14px;
   max-width: 100%;
+  padding: 5px 6px;
+  border-radius: 14px;
+  background: rgba(20, 18, 15, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .nav-circle {
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 50%;
-  border: 1px solid var(--line-strong);
-  background: rgba(14, 13, 11, 0.42);
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(251, 245, 234, 0.11);
   color: var(--ink-hi);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  transition: border-color 180ms var(--ease), background-color 180ms var(--ease), color 180ms var(--ease), opacity 180ms var(--ease);
+  transition: background-color 180ms var(--ease), color 180ms var(--ease), opacity 180ms var(--ease);
 }
 
 .nav-circle svg {
@@ -292,26 +270,27 @@ button:focus-visible {
 }
 
 .nav-circle:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: rgba(221, 164, 104, 0.14);
-  color: var(--accent-hover);
+  background: rgba(221, 164, 104, 0.26);
+  color: var(--ink-hi);
 }
 
 .nav-circle:active:not(:disabled) {
-  background: rgba(221, 164, 104, 0.22);
+  background: rgba(221, 164, 104, 0.36);
 }
 
 .nav-circle:disabled {
-  opacity: 0.26;
+  background: rgba(251, 245, 234, 0.04);
+  opacity: 0.30;
   cursor: default;
   pointer-events: none;
 }
 
 .hud-hint {
   margin: 0;
+  padding: 0 6px;
   font-size: 13px;
   line-height: 1.4;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: var(--ink-2);
   text-align: center;
   white-space: nowrap;
@@ -360,10 +339,10 @@ button:focus-visible {
 
 .viewer-brand {
   justify-self: start;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-weight: 600;
   font-size: 15px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--ink-hi);
   white-space: nowrap;
 }
@@ -380,20 +359,20 @@ button:focus-visible {
 
 .viewer-close {
   justify-self: end;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 50%;
-  border: 1px solid var(--line-strong);
-  background: transparent;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(251, 245, 234, 0.10);
   color: var(--ink-hi);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  transition: border-color 180ms var(--ease), color 180ms var(--ease), background-color 180ms var(--ease);
+  transition: color 180ms var(--ease), background-color 180ms var(--ease);
 }
 
 .viewer-close svg {
@@ -402,9 +381,8 @@ button:focus-visible {
 }
 
 .viewer-close:hover {
-  border-color: var(--accent);
-  color: var(--accent-hover);
-  background: rgba(221, 164, 104, 0.12);
+  color: var(--ink-hi);
+  background: rgba(221, 164, 104, 0.26);
 }
 
 /* 中央作品与信息区：与顶部栏保持 >= 16px 清晰隔离，内容超高时自然纵向滚动 */
@@ -447,7 +425,8 @@ button:focus-visible {
   max-width: 100%;
   max-height: min(54vh, 540px);
   object-fit: contain;
-  border: 1px solid rgba(251, 245, 234, 0.12);
+  border: 0;
+  border-radius: 2px;
   background: #0b0a09;
   box-shadow: 0 22px 56px rgba(0, 0, 0, 0.56);
 }
@@ -472,11 +451,11 @@ button:focus-visible {
 
 .viewer-title {
   margin: 0 0 6px;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-weight: 600;
-  font-size: clamp(26px, 2.5vw, 34px);
+  font-size: clamp(24px, 2.4vw, 32px);
   line-height: 1.3;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   color: var(--ink-hi);
 }
 
@@ -502,13 +481,13 @@ button:focus-visible {
   gap: 8px;
   min-height: 46px;
   padding: 0 28px;
-  border-radius: 3px;
+  border-radius: 8px;
   background: var(--accent);
   color: #110F0D;
   font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   text-decoration: none;
   transition: background-color 180ms var(--ease), transform 180ms var(--ease);
 }
@@ -771,8 +750,9 @@ button:focus-visible {
   gap: 32px;
   align-items: center;
   padding: 24px;
+  border-radius: 10px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 0;
 }
 
 .fallback-poster {
@@ -782,7 +762,8 @@ button:focus-visible {
   aspect-ratio: 16 / 9;
   object-fit: contain;
   background: #0b0a09;
-  border: 1px solid var(--line);
+  border: 0;
+  border-radius: 4px;
 }
 
 .fallback-copy .viewer-meta {
@@ -791,7 +772,7 @@ button:focus-visible {
 
 .fallback-copy h1 {
   margin: 0 0 8px;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-weight: 600;
   font-size: clamp(24px, 3vw, 32px);
   line-height: 1.3;
@@ -825,7 +806,6 @@ button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .artwork-viewer,
   .hud-brand,
-  .hud-sister,
   .nav-circle,
   .viewer-close,
   .viewer-cta {
