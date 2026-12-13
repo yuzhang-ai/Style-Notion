@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#090807">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23090807'/%3E%3Cpath d='M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3' fill='none' stroke='%23FBF5EA' stroke-width='1.5' stroke-linecap='square'/%3E%3Crect x='8.2' y='8.2' width='3.6' height='3.6' fill='%23DDA468'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="tunnel.css">
+  <link rel="stylesheet" href="issues/issue-01-bauhaus.css">
 </head>
 <body>
   <!-- 全屏 3D 弧形暗厅展廊 -->
@@ -51,43 +52,39 @@
     </nav>
   </main>
 
-  <!-- 全屏暖黑单幅查看层（独立顶部栏 / 中央可滚动区 / 独立底部提示） -->
+  <!-- 实景展位凝视信息层（完全透明，展台与海报留在墙面，仅在视角转正后轻柔浮现顶栏与底栏展签/入口） -->
   <section id="artworkViewer" class="artwork-viewer" role="dialog" aria-modal="true" aria-labelledby="viewerTitle" hidden>
     <header class="viewer-topbar">
       <span class="viewer-brand">审美每日积累</span>
       <span id="viewerIndex" class="viewer-index">01 / 01</span>
-      <button id="viewerClose" class="viewer-close" type="button" aria-label="关闭查看层，返回展廊">
+      <button id="viewerClose" class="viewer-close" type="button" aria-label="返回走廊视角">
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
           <path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/>
         </svg>
       </button>
     </header>
 
-    <div id="viewerScrollArea" class="viewer-scroll">
-      <div class="viewer-card">
-        <div class="viewer-media">
-          <img
-            id="viewerPoster"
-            class="viewer-poster"
-            src="assets/poster-09-bauhaus.jpg"
-            width="1920"
-            height="1080"
-            alt="KONSTRUKTION 动态海报静帧：米白纸底与细网格，中上部大红圆与下方黄三角，红圆右上方蓝色矩形，右下蓝色半圆，右半边粗黑竖条，完整保留四周纸边与印刷标记"
-          >
-        </div>
+    <div id="viewerScrollArea" class="viewer-stage" aria-label="点击空白处返回走廊"></div>
 
-        <div class="viewer-info">
+    <div class="viewer-dock">
+      <div class="viewer-info">
+        <div class="viewer-copy">
           <p id="viewerMeta" class="viewer-meta">NO. 01 · 2026.12.11 · 动态海报静帧</p>
-          <h2 id="viewerTitle" class="viewer-title">几何构成 / 包豪斯</h2>
-          <p id="viewerWork" class="viewer-work">KONSTRUKTION</p>
-          <p id="viewerLede" class="viewer-lede">秩序怎样靠面积和限定色板做成画面</p>
-          <a id="viewerCta" class="viewer-cta" href="2026-12-11.html">进入本期完整拆解 →</a>
+          <div class="viewer-heading-row">
+            <h2 id="viewerTitle" class="viewer-title">几何构成 / 包豪斯</h2>
+            <p id="viewerWork" class="viewer-work">KONSTRUKTION</p>
+          </div>
+          <p id="viewerLede" class="viewer-lede">红圆压重心，黑条破对称，拆一张当代包豪斯构成帧。</p>
         </div>
+        <a id="viewerCta" class="viewer-cta" href="2026-12-11.html">拆开这张画 →</a>
       </div>
+      <footer class="viewer-foot">Esc 或点击空白处返回走廊</footer>
     </div>
-
-    <footer class="viewer-foot">Esc 返回展廊</footer>
   </section>
+
+  <!-- 32 格包豪斯几何翻转停靠转场层 + 期次定制站单壳容器 -->
+  <div id="issueTransitionLayer" class="issue-transition-layer" aria-hidden="true" hidden></div>
+  <div id="issueAppShell" class="issue-app-shell" aria-label="期次专题拆解页" hidden></div>
 
   <!-- WebGL 不可用降级页面（只列真实已刊第 1 期，无任何虚构期次） -->
   <div id="fallbackView" class="fallback-view" hidden>
@@ -115,8 +112,8 @@
           <p class="viewer-meta">NO. 01 · 2026.12.11 · 动态海报静帧</p>
           <h1>几何构成 / 包豪斯</h1>
           <p class="viewer-work">KONSTRUKTION</p>
-          <p class="viewer-lede">秩序怎样靠面积和限定色板做成画面</p>
-          <a class="viewer-cta" href="2026-12-11.html">进入本期完整拆解 →</a>
+          <p class="viewer-lede">红圆压重心，黑条破对称，拆一张当代包豪斯构成帧。</p>
+          <a class="viewer-cta" href="2026-12-11.html">拆开这张画 →</a>
         </div>
       </article>
     </main>

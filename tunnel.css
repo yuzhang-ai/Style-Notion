@@ -1,3 +1,18 @@
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-group(issue-poster-hero) {
+  animation-duration: 480ms;
+  animation-timing-function: cubic-bezier(0.22, 0.68, 0.24, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.22, 0.68, 0.24, 1);
+}
+
 /* 「审美每日积累」3D 弧形暗厅首页与单幅查看层样式
  * 色彩、字体、留白均与「AI 每日简报」区分，延续暖黑暗厅 + 暖纸白 + 克制暖铜体系
  */
@@ -85,6 +100,8 @@ button:focus-visible {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* 镜头暗角与细微 CMOS 传感器微颗粒已移入 WebGL 线性 HDR 后期管线，避免 CSS 粗噪点叠加 */
 
 .tunnel-canvas {
   display: block;
@@ -302,7 +319,7 @@ button:focus-visible {
 }
 
 /* =========================================================================
-   全屏暖黑单幅查看层（独立顶部栏 / 中央可滚动区 / 独立底部栏，绝不压角）
+   实景展位凝视信息层（全程透明背景，展台留在墙面，视角转正后轻柔浮现顶栏与底栏展签）
    ========================================================================= */
 .artwork-viewer {
   position: fixed;
@@ -311,15 +328,85 @@ button:focus-visible {
   width: 100vw;
   height: 100vh;
   height: 100dvh;
-  background: var(--viewer-bg);
+  background: transparent;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  opacity: 0;
-  transition: opacity 200ms var(--ease);
+  pointer-events: none;
 }
 
-.artwork-viewer.is-open {
+.artwork-viewer.is-transitioning,
+.artwork-viewer.is-settled {
+  visibility: visible;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.artwork-viewer.is-closing {
+  pointer-events: none;
+}
+
+.artwork-viewer .viewer-topbar,
+.artwork-viewer .viewer-dock {
+  opacity: 0;
+  transition: opacity 280ms var(--ease), transform 320ms var(--ease);
+}
+
+.artwork-viewer .viewer-topbar {
+  transform: translateY(-6px);
+}
+
+.artwork-viewer .viewer-dock {
+  transform: translateY(10px);
+}
+
+.artwork-viewer.is-chrome-visible .viewer-topbar,
+.artwork-viewer.is-chrome-visible .viewer-dock,
+.artwork-viewer.is-settled .viewer-topbar,
+.artwork-viewer.is-settled .viewer-dock {
   opacity: 1;
+  transform: translateY(0);
+}
+
+.artwork-viewer.is-closing .viewer-topbar,
+.artwork-viewer.is-closing .viewer-dock {
+  opacity: 0;
+  transition: opacity 150ms ease-out, transform 170ms ease-out;
+}
+
+.artwork-viewer.is-closing .viewer-topbar {
+  transform: translateY(-4px);
+}
+
+.artwork-viewer.is-closing .viewer-dock {
+  transform: translateY(8px);
+}
+
+.gallery-stage.is-viewer-transition .hud-top,
+.gallery-stage.is-viewer-transition .hud-bottom {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms var(--ease);
+}
+
+.hud-top,
+.hud-bottom {
+  transition: opacity 280ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+  }
+
+  .artwork-viewer .viewer-topbar,
+  .artwork-viewer .viewer-dock,
+  .hud-top,
+  .hud-bottom {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 .viewer-topbar {
@@ -329,12 +416,16 @@ button:focus-visible {
   gap: 12px;
   min-height: 60px;
   padding:
-    max(10px, calc(env(safe-area-inset-top) + 8px))
-    max(18px, calc(env(safe-area-inset-right) + 16px))
-    10px
-    max(18px, calc(env(safe-area-inset-left) + 16px));
-  border-bottom: 1px solid rgba(251, 245, 234, 0.08);
-  background: var(--viewer-bg);
+    max(14px, calc(env(safe-area-inset-top) + 10px))
+    max(24px, calc(env(safe-area-inset-right) + 18px))
+    20px
+    max(24px, calc(env(safe-area-inset-left) + 18px));
+  background: linear-gradient(
+    to bottom,
+    rgba(9, 8, 7, 0.72) 0%,
+    rgba(9, 8, 7, 0.28) 58%,
+    rgba(9, 8, 7, 0) 100%
+  );
 }
 
 .viewer-brand {
@@ -365,7 +456,9 @@ button:focus-visible {
   min-height: 40px;
   border-radius: 10px;
   border: 0;
-  background: rgba(251, 245, 234, 0.10);
+  background: rgba(20, 18, 15, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: var(--ink-hi);
   display: inline-flex;
   align-items: center;
@@ -382,66 +475,53 @@ button:focus-visible {
 
 .viewer-close:hover {
   color: var(--ink-hi);
-  background: rgba(221, 164, 104, 0.26);
+  background: rgba(221, 164, 104, 0.28);
 }
 
-/* 中央作品与信息区：与顶部栏保持 >= 16px 清晰隔离，内容超高时自然纵向滚动 */
-.viewer-scroll {
-  overflow-y: auto;
-  overscroll-behavior: contain;
+/* 中央透明视口区：完全让位给墙上的真实 3D 展台，点击空白区域可平滑转回走廊 */
+.viewer-stage {
+  min-height: 0;
+  background: transparent;
+  cursor: zoom-out;
+}
+
+/* 底部展签与拆解入口：轻柔渐变托底，绝不遮挡上方画框 */
+.viewer-dock {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
   padding:
-    20px
-    max(20px, calc(env(safe-area-inset-right) + 16px))
-    24px
-    max(20px, calc(env(safe-area-inset-left) + 16px));
-}
-
-.viewer-card {
-  margin: auto 0;
-  width: 100%;
-  max-width: 1040px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 22px;
-}
-
-.viewer-media {
-  width: min(64vw, 920px);
-  max-width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.viewer-poster {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: min(54vh, 540px);
-  object-fit: contain;
-  border: 0;
-  border-radius: 2px;
-  background: #0b0a09;
-  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.56);
+    38px
+    max(24px, calc(env(safe-area-inset-right) + 18px))
+    max(16px, calc(env(safe-area-inset-bottom) + 12px))
+    max(24px, calc(env(safe-area-inset-left) + 18px));
+  background: linear-gradient(
+    to top,
+    rgba(9, 8, 7, 0.88) 0%,
+    rgba(9, 8, 7, 0.62) 56%,
+    rgba(9, 8, 7, 0) 100%
+  );
 }
 
 .viewer-info {
   display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 28px;
+  width: min(68vw, 960px);
+  max-width: 100%;
+}
+
+.viewer-copy {
+  display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
-  max-width: 600px;
-  width: 100%;
+  align-items: flex-start;
+  text-align: left;
+  min-width: 0;
 }
 
 .viewer-meta {
-  margin: 0 0 10px;
+  margin: 0 0 6px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -449,38 +529,47 @@ button:focus-visible {
   color: var(--ink-2);
 }
 
+.viewer-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0 0 4px;
+}
+
 .viewer-title {
-  margin: 0 0 6px;
+  margin: 0;
   font-family: var(--font-sans);
   font-weight: 600;
-  font-size: clamp(24px, 2.4vw, 32px);
-  line-height: 1.3;
+  font-size: clamp(22px, 2.1vw, 28px);
+  line-height: 1.28;
   letter-spacing: 0.01em;
   color: var(--ink-hi);
 }
 
 .viewer-work {
-  margin: 0 0 10px;
+  margin: 0;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: 0.14em;
   color: var(--ink-2);
 }
 
 .viewer-lede {
-  margin: 0 0 20px;
-  font-size: 14px;
-  line-height: 1.65;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
   color: var(--ink-2);
 }
 
 .viewer-cta {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 46px;
-  padding: 0 28px;
+  min-height: 44px;
+  padding: 0 24px;
   border-radius: 8px;
   background: var(--accent);
   color: #110F0D;
@@ -489,6 +578,7 @@ button:focus-visible {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-decoration: none;
+  white-space: nowrap;
   transition: background-color 180ms var(--ease), transform 180ms var(--ease);
 }
 
@@ -497,10 +587,7 @@ button:focus-visible {
 }
 
 .viewer-foot {
-  padding:
-    8px
-    20px
-    max(16px, calc(env(safe-area-inset-bottom) + 10px));
+  margin-top: 12px;
   text-align: center;
   font-size: 12px;
   letter-spacing: 0.06em;
@@ -559,36 +646,34 @@ button:focus-visible {
     min-height: 56px;
     column-gap: clamp(4px, 3vw, 12px);
     padding:
-      max(8px, calc(env(safe-area-inset-top) + 6px))
+      max(12px, calc(env(safe-area-inset-top) + 8px))
       max(16px, calc(env(safe-area-inset-right) + 16px))
-      8px
+      14px
       max(16px, calc(env(safe-area-inset-left) + 16px));
   }
 
-  .viewer-scroll {
+  .viewer-dock {
     padding:
-      18px
+      36px
       max(18px, calc(env(safe-area-inset-right) + 16px))
-      max(26px, calc(env(safe-area-inset-bottom) + 18px))
+      max(24px, calc(env(safe-area-inset-bottom) + 16px))
       max(18px, calc(env(safe-area-inset-left) + 16px));
   }
 
-  .viewer-card {
-    gap: 20px;
-  }
-
-  .viewer-media {
+  .viewer-info {
     width: 100%;
-  }
-
-  .viewer-poster {
-    width: 100%;
-    max-height: none;
-    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
   }
 
   .viewer-title {
-    font-size: clamp(24px, 6.8vw, 30px);
+    font-size: clamp(22px, 6.2vw, 28px);
+  }
+
+  .viewer-lede {
+    font-size: 13.5px;
+    line-height: 1.55;
   }
 
   .viewer-cta {
@@ -647,59 +732,39 @@ button:focus-visible {
   }
 
   .viewer-topbar {
-    min-height: 52px;
+    min-height: 48px;
     padding:
       max(6px, env(safe-area-inset-top))
       max(18px, calc(env(safe-area-inset-right) + 16px))
-      6px
+      10px
       max(18px, calc(env(safe-area-inset-left) + 16px));
   }
 
-  .viewer-scroll {
+  .viewer-dock {
     padding:
-      16px
+      20px
       max(20px, calc(env(safe-area-inset-right) + 16px))
-      max(16px, calc(env(safe-area-inset-bottom) + 10px))
+      max(12px, calc(env(safe-area-inset-bottom) + 8px))
       max(20px, calc(env(safe-area-inset-left) + 16px));
   }
 
-  .viewer-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1.18fr) minmax(220px, 0.82fr);
-    gap: 24px;
-    align-items: center;
-    max-width: 860px;
-  }
-
-  .viewer-media {
-    width: 100%;
-  }
-
-  .viewer-poster {
-    width: auto;
-    height: auto;
-    max-width: 100%;
-    max-height: calc(100dvh - 100px);
-  }
-
   .viewer-info {
-    align-items: flex-start;
-    text-align: left;
+    width: min(86vw, 760px);
+    align-items: center;
+    gap: 16px;
   }
 
   .viewer-meta {
     font-size: 11px;
-    margin-bottom: 6px;
+    margin-bottom: 3px;
   }
 
   .viewer-title {
-    font-size: clamp(20px, 3.2vw, 26px);
-    margin-bottom: 4px;
+    font-size: clamp(18px, 2.8vw, 22px);
   }
 
   .viewer-work {
-    font-size: 12px;
-    margin-bottom: 14px;
+    font-size: 11.5px;
   }
 
   .viewer-lede {
@@ -708,9 +773,9 @@ button:focus-visible {
 
   .viewer-cta {
     width: auto;
-    min-height: 44px;
-    padding: 0 22px;
-    font-size: 14px;
+    min-height: 40px;
+    padding: 0 20px;
+    font-size: 13.5px;
   }
 
   .viewer-foot {
