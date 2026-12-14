@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://yuzhang-ai.github.io/Style-Notion/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/view-wide.webp">
-      <img src="assets/view-day-wide.webp" width="100%" alt="穿过弧形展廊，沿着两侧的画框翻开审美笔记">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme-night.webp">
+      <img src="assets/readme-day.webp" width="100%" alt="穿过弧形展廊，沿着两侧的画框翻开审美笔记">
     </picture>
   </a>
 </p>
@@ -10,9 +10,7 @@
 <h1 align="center">审美笔记 · Style Notion</h1>
 
 <p align="center">
-  <strong>这是一座艺术展廊，也是我的审美笔记本。</strong>
-</p>
-<p align="center">
+  <strong>这是一座艺术展廊，也是我的审美笔记本。</strong><br>
   邀请你走进不同的视觉风格，去欣赏，去体验，去创造。
 </p>
 <p align="center">
