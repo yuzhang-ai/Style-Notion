@@ -11,7 +11,7 @@
 
 <p align="center">
   <strong>这是一座艺术展廊，也是我的审美笔记本。</strong><br>
-  邀请你走进不同的视觉风格，去欣赏，去体验，去创造。
+  你可以走进不同的视觉风格，去欣赏，去体验，去创造。
 </p>
 <p align="center">
   <a href="https://yuzhang-ai.github.io/Style-Notion/"><strong>翻开审美笔记 ↗</strong></a>
