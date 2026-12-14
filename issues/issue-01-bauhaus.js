@@ -1,11 +1,12 @@
+import { camera, pieces, pos } from './atlas.js?v=3';
 import { works, chapters, historyStops } from './collection.js';
-import { art, cover, composition, templates, palettes } from './prints.js';
+import { art, cover, composition, templates, palettes } from './prints.js?v=3';
 
 const num = (n) => String(n).padStart(2, '0');
 const arrow = (back = false) =>
   `<svg aria-hidden="true" width="32" height="22" viewBox="0 0 32 22" style="transform:rotate(${back ? 180 : 0}deg)"><path fill="none" stroke="currentColor" stroke-width="2" d="M1 11H30M20 1L30 11L20 21"/></svg>`;
 const link = (url, label) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
-const labels = ['封面', '作品', '溯源', '拆解', '工坊'];
+
 const steps = ['原始内容', '划分网格', '拉开字级', '拼合形状', '分配颜色', '加入运动'];
 const instructions = [
   '只留下演出信息和一个圆。标题和时间差不多大，眼睛得逐行读。',
@@ -28,35 +29,75 @@ const notes = `<h2>展签与出处</h2><p>本期沿着几何构成这条线看�
 ]
   .map(([f, t]) => link('assets/folio/' + f + '.txt', t))
   .join('')}`;
-const poster = (i) =>
-  `<button data-art="${i}" aria-label="${works[i].title}">${art(works[i])}<span>${num(i + 1)}　${works[i].title}</span></button>`;
+const poster = (i) => {
+  const w = works[i];
+  return `<button class="print ${i === 21 ? 'fn-poster' : ''}" data-art="${i}" style="${pos(pieces[i])}" aria-label="${w.title}">${art(w)}
+ <span>${num(i + 1)}　${w.title} ↗</span></button>`;
+};
 const options = (list, key) => list.map((t, i) => `<button data-${key}="${i}">${t}</button>`).join('');
+function historyStrip() {
+  const captions = [
+    '工坊作例 · 灯具，1923–24',
+    '展览海报，1923',
+    '钢管椅，1925（示意图）',
+    '校刊，1931 年 7 月',
+    '感光作品，1926',
+  ];
+  return historyStops
+    .map(
+      ([date, city, heading, n, body], i) => `<section class="moment">
+ <button data-art="${n}">${art(works[n])}<span>${captions[i]} ↗</span></button>
+ <div><strong>${date}</strong>　${city}<h3>${heading}</h3><p>${body}</p>
+ ${link(i === 4 ? 'https://id.iit.edu/new-bauhaus/' : i === 0 ? 'https://www.bauhaus.de/en/discover/article/preliminary-course-workshops-and-bauhaus-diploma/' : timeline, '读校史')}</div></section>`,
+    )
+    .join('');
+}
 function markup() {
   return `<div class="bh" tabindex="-1">
- <header><button data-back>${arrow(true)} 展廊</button><button class="fn-logo" data-go="0" aria-label="第一期封面"><i></i><i></i><i></i><b>Style Notion</b></button>
- <small>NO. 01　 /　 GEOMETRIE</small><button data-notes>展签与出处 <b>＋</b></button></header>
- <main class="fn-stage">
- <section class="fn-cover">
- <div class="fn-copy"><div class="fn-kicker"><em></em>包豪斯 <span>1919 — 1933</span></div>
- <h1 aria-label="bauhaus"><span>bau</span><span>haus</span></h1>
- <div class="fn-enter"><button data-go="1"><b>${arrow()}</b>进入作品展</button><strong>当几何开始工作</strong></div></div>
+ <header><button data-back>${arrow(true)} 展廊</button>
+ <button class="fn-logo" data-home aria-label="回到展墙中心"><i></i><i></i><i></i><b>Style Notion</b></button>
+ <nav><button data-tool="index">作品索引</button><button data-tool="history">校史</button><button data-tool="lab">拆解</button><button data-tool="work">工坊</button><button data-tool="notes" aria-label="展签与出处">ⓘ</button></nav></header>
+ <main class="atlas" aria-label="包豪斯展墙，拖动平移，滚轮缩放" tabindex="0">
+ <div class="sheet">
+ <div class="stamp"><div><b>包豪斯</b>　 1919 — 1933 <em>NO. 01　/　当几何开始工作</em></div>
+ <h1>bauhaus</h1></div>
  ${cover()}
- </section>
- <section class="fn-gallery" inert>
- <div class="fn-sub"><h2></h2><div class="fn-tabs">${options(chapters, 'page')}</div><button data-pure>纯看作品</button></div>
- <div class="fn-pages">${chapters.map((_, g) => `<div class="fn-wall">${Array.from({ length: 6 }, (_, i) => poster(i + g * 6)).join('')}</div>`).join('')}</div>
- <div class="fn-hint"><span>点开看全图与展签</span><span>拖动换组　/　按住空格纯看</span></div>
- </section>
- <section class="fn-time" inert><div class="fn-chron"></div><div class="fn-axis">${options(
-   historyStops.map(([year]) => year),
-   'year',
- )}</div></section>
- <section class="fn-lab" inert>
+ <button class="ribbon" data-tool="history"><span>1919</span> 魏玛　━━　德绍　━━　柏林　━━　芝加哥 ↗</button>
+ <button class="zone zone-0" data-zone="0">Digital<span>从屏幕出发</span></button>
+ <button class="zone zone-1" data-zone="1">Objekte<span>在手边</span></button>
+ <button class="zone zone-2" data-zone="2">Papier<span>纸上的实验</span></button>
+ <button class="zone zone-3" data-zone="3">Film<span>让画面动起来</span></button>
+ <button class="work-tag" data-tool="work">构成工坊 ${arrow()}</button>
+ <div class="yellowcorner"></div><div class="bars"></div>
+ ${works.map((w, i) => poster(i)).join('')}
+ </div>
+ </main>
+ <div class="maptools"><button class="locator" aria-label="展墙定位图，点击移动视野"><svg viewBox="0 0 3040 2160" aria-hidden="true">${pieces.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#aaa99e"/>`).join('')}<rect fill="none" stroke="#e53222" stroke-width="54"/></svg></button>
+ <div><button data-home>回到中心</button><button data-zone="-1">看全貌</button></div></div>
+ <div class="guide">拖动画布　·　滚轮缩放　·　点作品看展签</div>
+ <div class="lens"><button data-zoom="out" aria-label="缩小">−</button><button data-scale data-home aria-label="重置视野"></button><button data-zoom="in" aria-label="放大">＋</button><button data-pure aria-label="纯看作品">⛶</button></div>
+ <div class="fn-frame" hidden></div>
+ <aside class="legend" aria-label="作品展签" inert><button data-close aria-label="关闭展签">×</button><div class="fn-content"></div></aside>
+ <dialog><button data-close aria-label="关闭">×</button>
+ <div class="roll">
+ <article class="fn-notes" id="notes">${notes}</article>
+ <article id="history"><small>WEIMAR — CHICAGO</small><h2>学校的十四年与后来</h2>${historyStrip()}</article>
+ <article id="index"><h2>作品索引</h2>${chapters
+   .map(
+     (t, j) =>
+       `<button data-zone="${j}">${t} ↗</button><div class="strip">${works
+         .slice(j * 6, j * 6 + 6)
+         .map((w, i) => `<button data-art="${j * 6 + i}">${art(w)}<span>${w.title}</span></button>`)
+         .join('')}</div>`,
+   )
+   .join('')}</article>
+ <section class="fn-lab" id="lab">
+
  <div class="fn-paper"><div class="fn-compare"><div class="fn-base"></div><div class="fn-after"></div><i></i><input type="range" aria-label="左右拖动对比原稿与改稿" min="0" max="100" value="73"></div>
  <div class="fn-hint"><span>← 改稿</span>拖动分界线<span>原稿 →</span></div></div>
- <div class="fn-controls"><small>01 — 05　 /　 COMPOSITION</small><h2>把一场演出<br>排进屏幕</h2><div class="fn-tabs">${options(steps.slice(1), 'step')}</div><p></p><button data-go="4">带到工坊 ${arrow()}</button></div>
+ <div class="fn-controls"><small>01 — 05　 /　 COMPOSITION</small><h2>把一场演出<br>排进屏幕</h2><div class="fn-tabs">${options(steps.slice(1), 'step')}</div><p></p><button data-tool="work">带到工坊 ${arrow()}</button></div>
  </section>
- <section class="fn-work" inert>
+ <section class="fn-work" id="work">
  <div class="fn-paper"><div class="fn-output"></div><div class="fn-hint"><span>16 : 9　 /　 1200 × 675</span><button data-grid>显示网格</button></div></div>
  <div class="fn-controls"><h2>构成工坊</h2><div class="fn-tabs">${options(
    templates.map((t) => t[0]),
@@ -77,12 +118,9 @@ function markup() {
  )}</div>
  <div class="fn-save"><button data-png>导出 PNG ↓</button><button data-svg>SVG ↓</button><button data-code>复制代码</button></div><span role="status"></span></div>
  </section>
- </main>
- <footer><small class="fn-counter"></small><nav>${options(labels, 'go')}</nav><div class="fn-turn"><button data-delta="-1" aria-label="上一幅">${arrow(true)}</button><button data-delta="1" aria-label="下一幅">${arrow()}</button></div></footer>
- <dialog aria-label="作品与资料"><button data-close aria-label="关闭">×</button><div class="fn-content"></div></dialog>
- </div>`;
+</div></dialog>
+</div>`;
 }
-
 export function mountIssue01(container, { standalone = false, onBackToGallery = null } = {}) {
   container.innerHTML = markup();
   const root = container.firstElementChild;
@@ -95,7 +133,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     weight = $('.fn-work [type=range]');
   const less = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
   const press = (name, index) =>
-    all((name === 'go' ? 'nav ' : '') + '[data-' + name + ']').forEach((b) =>
+    all('[data-' + name + ']').forEach((b) =>
       b.setAttribute('aria-pressed', Number(b.dataset[name]) === index),
     );
   const animate = (el) => {
@@ -108,68 +146,31 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
         { duration: 480, easing: 'cubic-bezier(.2,.7,.2,1)' },
       );
   };
-  let scene = 0,
-    page = 0,
-    year = 0,
-    current = -1,
+  let current = -1,
     step = 4,
     template = 0,
     palette = 0,
-    grid = false,
-    down = null,
-    blocked = 0;
+    grid = false;
+  const stage = $('.atlas'),
+    legend = $('.legend'),
+    frame = $('.fn-frame');
+  const cam = camera(root, less, move, close);
   function togglePure(active) {
     root.classList.toggle('pure', active);
-    $('[data-pure]').textContent = active ? '退出纯看' : '纯看作品';
-  }
-  function show(index) {
-    scene = index;
-    all('section').forEach((el, i) => {
-      el.inert = i !== scene;
-      el.dataset.pos = i === scene ? 'here' : i < scene ? 'left' : 'right';
-    });
-    press('go', scene);
-    $('.fn-counter').textContent = num(scene + 1) + '  /  05';
-    $('.fn-turn button').disabled = scene === 0;
-    $('.fn-turn button:last-child').setAttribute('aria-label', scene === 4 ? '回到封面' : '下一幅');
-    togglePure(false);
-    if (root.contains(document.activeElement) && document.activeElement.closest('[inert]'))
-      root.focus({ preventScroll: true });
-  }
-  function spread(index) {
-    page = index;
-    $('.fn-gallery h2').textContent = num(6 * page + 1) + ' — ' + num(6 * page + 6);
-    press('page', page);
-    all('.fn-wall').forEach((el, i) => {
-      el.inert = i !== page;
-      el.style.transform = 'translate3d(' + (i - page) * 105 + '%,0,0)';
-    });
-  }
-  function era(i) {
-    year = i;
-    press('year', i);
-    const [date, city, heading, n, body] = historyStops[i];
-    $('.fn-chron').innerHTML =
-      `<button data-art="${n}" aria-label="查看${works[n].title}">${art(works[n])}<span>${['工坊作例 · Jucker / Wagenfeld 灯具，1923–24', '同期海报 · Joost Schmidt，1923', '钢管椅 · Breuer，1925（示意图）', '停刊前的校刊 · 1931 年 7 月', '早期实验 · 莫霍利-纳吉感光作品，1926'][i]} ↗</span></button>
-    <div><strong>${date}</strong><small>${city}</small><h2>${heading}</h2><p>${body}</p>
-    ${link(i === 4 ? 'https://id.iit.edu/new-bauhaus/' : i === 0 ? 'https://www.bauhaus.de/en/discover/article/preliminary-course-workshops-and-bauhaus-diploma/' : timeline, '读校史')}</div>`;
-    animate($('.fn-chron'));
+    $('[data-pure]').setAttribute('aria-label', active ? '退出纯看' : '纯看作品');
   }
   function move(d) {
-    if (modal.open) {
-      if (current >= 0) view((current + d + works.length) % works.length);
-      return;
-    }
-    if (scene === 1 && chapters[page + d]) return spread(page + d);
-    if (scene === 2 && historyStops[year + d]) return era(year + d);
-    if (scene === 3 && steps[step + 1 + d] && step + d >= 0) return compare(step + d);
-    const next = scene + d;
-    if (next < 0) return;
-    if (next === 1) spread(d > 0 ? 0 : 3);
-    if (next === 2) era(d > 0 ? 0 : 4);
-    if (next === 3) compare(d > 0 ? 0 : 4);
-    show(next % 5);
+    if (current >= 0) view((current + d + works.length) % works.length);
   }
+  function tool(name) {
+    if (current >= 0) close();
+    for (const el of all('.roll > *')) el.hidden = el.id !== name;
+    modal.dataset.toolName = name;
+    if (!modal.open) modal.showModal();
+    $('.roll').scrollTop = 0;
+    modal.querySelector('[data-close]').focus({ preventScroll: true });
+  }
+
   // 在展签下方沿半圆拖动指针，预览编号后松开换画。
   function dial(i) {
     const ticks = works
@@ -215,45 +216,44 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     frame.style.height = parent.clientHeight / scale + 'px';
     frame.style.transform = 'scale(' + scale + ')';
   }
-  new ResizeObserver(scalePreview).observe(content);
+  new ResizeObserver(scalePreview).observe(frame);
   function view(i) {
-    current = i;
+    if (modal.open) modal.close();
+    togglePure(false);
     const w = works[i];
     const onDial = document.activeElement.classList.contains('fn-dial');
-    content.innerHTML = w
-      ? `<div class="fn-frame">${art(w)}${w.diagram && w.diagram !== 'radio' ? '<small>构图示意　/　STUDY</small>' : ''}</div><article>
-   <small>${num(i + 1)} / 24　 ·　 ${w.tag}</small><h2>${w.title}</h2><b>${w.by}</b><p>${w.text}</p><p>${w.tryIt}</p>
-   <div class="fn-links">${w.frame ? '<button data-live>现场浏览 ↗</button>' : ''}${w.link ? link(w.frame || w.link, '查看原作') : '<button data-go="4">进入工坊 →</button>'}
-   ${w.frame ? link(w.link, '项目资料') : ''}</div><small>${w.credit}</small>
-   <div class="fn-turn"><button data-delta="-1" aria-label="上一件">${arrow(true)}</button>${dial(i)}<button data-delta="1" aria-label="下一件">${arrow()}</button></div></article>`
-      : `<article class="fn-notes">${notes}</article>`;
-    if (!modal.open) {
-      const trigger =
-        document.activeElement.closest('[data-art]') ||
-        root.querySelector('section:not([inert]) [data-art="' + i + '"]');
-      const pos = trigger?.getBoundingClientRect();
-      modal.style.transformOrigin = pos
-        ? pos.x + pos.width / 2 + 'px ' + (pos.y + pos.height / 2) + 'px'
-        : '85% 10%';
-      modal.showModal();
-    } else animate(content);
-    if (w) bindDial(i);
-    modal.scrollTop = 0;
+    root.dataset.selected = i;
+    current = i;
+    frame.hidden = true;
+    frame.replaceChildren();
+    content.innerHTML = `<article>
+      <small>${num(i + 1)} / 24　 ·　 ${w.tag}</small><h2>${w.title}</h2><b>${w.by}</b><p>${w.text}</p><p>${w.tryIt}</p>
+      <div class="fn-links">${w.frame ? '<button data-live>现场浏览 ↗</button>' : ''}${w.link ? link(w.frame || w.link, '查看原作') : '<button data-tool="work">进入工坊 →</button>'}
+      ${w.frame ? link(w.link, '项目资料') : ''}</div><small>${w.credit}</small>
+      <div class="fn-turn"><button data-delta="-1" aria-label="上一件">${arrow(true)}</button>${dial(i)}<button data-delta="1" aria-label="下一件">${arrow()}</button></div></article>`;
+    bindDial(i);
+    legend.inert = false;
+    root.classList.add('reading');
+    all('.print').forEach((b) => b.classList.toggle('selected', Number(b.dataset.art) === i));
+    cam.focus(i);
+    animate(content);
     content.scrollTop = 0;
-    $('.fn-content article').scrollTop = 0;
-    $(onDial && w ? '.fn-dial' : '[data-close]').focus({ preventScroll: true });
+    $(onDial ? '.fn-dial' : '.legend [data-close]').focus({ preventScroll: true });
   }
   function close() {
-    if (!modal.open) return;
-    modal.close();
-    current = -1;
-    window.setTimeout(
-      () => {
-        if (!modal.open) content.replaceChildren();
-      },
-      less() ? 0 : 500,
-    );
+    if (modal.open) modal.close();
+    frame.replaceChildren();
+    frame.hidden = true;
+    if (current >= 0) {
+      current = -1;
+      legend.inert = true;
+      root.classList.remove('reading');
+      $('.selected')?.classList.remove('selected');
+      cam.restore();
+      stage.focus({ preventScroll: true });
+    }
   }
+
   function compare(n) {
     step = n;
     press('step', step);
@@ -348,46 +348,40 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     close();
   };
   root.onclick = (e) => {
-    if (Date.now() < blocked && e.detail > 0) return;
     const b = e.target.closest('button');
+    if (current >= 0 && e.target.closest('.atlas')) {
+      close();
+      return;
+    }
     if (!b) return;
     const d = b.dataset;
     if ('back' in d) {
       if (standalone) location.href = './';
       else onBackToGallery?.();
-    } else if ('go' in d) {
-      const carry = b.closest('.fn-lab') || current === 23;
-      close();
-      if (carry) {
-        template = 0;
-        title.value = templates[0][1];
-        palette = 0;
-        weight.value = 55;
-        grid = false;
-        draw();
-      }
-      show(+d.go);
-      if (+d.go === 1) root.focus({ preventScroll: true });
-    } else if ('delta' in d) move(+d.delta);
-    else if ('page' in d) spread(+d.page);
-    else if ('year' in d) era(+d.year);
+    } else if ('close' in d) close();
+    else if ('tool' in d) tool(d.tool);
     else if ('art' in d) view(+d.art);
+    else if ('delta' in d) move(+d.delta);
     else if ('step' in d) compare(+d.step);
+    else if ('zone' in d) {
+      close();
+      cam.fly(+d.zone);
+    } else if ('home' in d) {
+      close();
+      cam.reset();
+    } else if ('zoom' in d) cam.zoom(d.zoom === 'in' ? 1.35 : 1 / 1.35);
     else if ('pure' in d) togglePure(!root.classList.contains('pure'));
-    else if ('notes' in d) view(-1);
-    else if ('close' in d) close();
     else if ('live' in d) {
-      if ($('iframe')) {
+      if (!frame.hidden) {
         view(current);
         return;
       }
       const w = works[current];
-      $('.fn-frame').innerHTML =
-        `<iframe title="${w.title}" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" src="${w.frame}"></iframe>`;
+      frame.hidden = false;
+      frame.innerHTML = `<iframe title="${w.title}" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" src="${w.frame}"></iframe>`;
       b.textContent = '返回展图';
       scalePreview();
       $('.fn-links + small').textContent = '外部网站 · 如果未显示，请点「查看原作」';
-      content.scrollTop = 0;
     } else if ('template' in d) {
       template = +d.template;
       title.value = templates[template][1];
@@ -407,7 +401,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     (e) => {
       if (!visible()) return;
       if (e.key === 'Escape') {
-        if (modal.open || root.classList.contains('pure')) {
+        if (modal.open || current >= 0 || root.classList.contains('pure')) {
           e.preventDefault();
           e.stopImmediatePropagation();
           close();
@@ -415,119 +409,67 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
         }
         return;
       }
-      if (e.target.matches('input,textarea,select') || e.ctrlKey || e.altKey || e.metaKey) return;
-      if (e.code === 'Space' && scene === 1 && !modal.open && !e.target.closest('button,a')) {
+      if (modal.open || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (current >= 0) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          move(e.key === 'ArrowRight' ? 1 : -1);
+        }
+        if (e.target.closest('.fn-dial') && ['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+          e.preventDefault();
+          if (e.key === 'Home' || e.key === 'End') view(e.key === 'Home' ? 0 : 23);
+          else move(e.key === 'ArrowDown' ? -1 : 1);
+        }
+        return;
+      }
+      if (e.code === 'Space' && !e.target.closest('button,a')) {
         e.preventDefault();
         togglePure(true);
       }
-      if (e.target.closest('.fn-dial') && ['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+      const motions = { ArrowRight: [160, 0], ArrowLeft: [-160, 0], ArrowUp: [0, -160], ArrowDown: [0, 160] };
+      if (motions[e.key]) {
         e.preventDefault();
-        if (e.key === 'Home' || e.key === 'End') view(e.key === 'Home' ? 0 : 23);
-        else move(e.key === 'ArrowDown' ? -1 : 1);
-        return;
+        cam.pan(...motions[e.key]);
       }
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        move(e.key === 'ArrowRight' ? 1 : -1);
-      }
+      if (e.key === '+' || e.key === '=') cam.zoom(1.3);
+      if (e.key === '-') cam.zoom(0.77);
+      if (e.key === 'Home') cam.reset();
     },
     true,
   );
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space') togglePure(false);
+    if (e.code === 'Space' && !e.target.closest('button')) togglePure(false);
   });
   window.addEventListener('blur', () => togglePure(false));
-  let total = 0,
-    last = 0,
-    locked = 0;
-  root.addEventListener(
-    'wheel',
-    (e) => {
-      if (e.ctrlKey || modal.open || e.target.closest('input') || !visible()) return;
-      const now = performance.now();
-      const delta =
-        (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 18 : 1);
-      if (now - last > 140 || Math.sign(delta) !== Math.sign(total)) total = 0;
-      if (now < locked) {
-        last = now;
-        return;
-      }
-      if (now - last < 80 && Math.abs(delta) < 8 && total === 0) {
-        last = now;
-        return;
-      }
-      last = now;
-      total += delta;
-      if (Math.abs(total) >= 52) {
-        if (scene === 4 && total > 0) return;
-        move(Math.sign(total));
-        locked = now + 660;
-        total = 0;
-      }
-    },
-    { passive: true },
-  );
-  root.addEventListener('pointerdown', (e) => {
-    if (
-      e.button ||
-      modal.open ||
-      !e.isPrimary ||
-      e.target.closest('input,a,header,footer,.fn-controls,.fn-tabs')
-    )
-      return;
-    down = { x: e.clientX, y: e.clientY };
-  });
-  function releaseDrag() {
-    if (!down) return;
-    const el = down.el;
-    if (el) {
-      el.style.removeProperty('transition');
-      el.style.removeProperty('translate');
-    }
-    down = null;
-  }
-  root.addEventListener('pointermove', (e) => {
-    if (!down || modal.open || !e.isPrimary || !e.buttons) return;
-    const dx = e.clientX - down.x;
-    if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - down.y)) return;
-    if (!down.el) {
-      down.el = scene === 1 ? $('.fn-pages') : $('section:not([inert])');
-      down.el.style.transition = 'none';
-      root.setPointerCapture(e.pointerId);
-    }
-    down.el.style.translate = Math.tanh(dx / innerWidth) * innerWidth * 0.32 + 'px 0';
-  });
-  root.addEventListener('pointercancel', releaseDrag);
-  root.addEventListener('lostpointercapture', releaseDrag);
-  root.addEventListener('pointerup', (e) => {
-    if (!down || !e.isPrimary) return;
-    const dx = e.clientX - down.x,
-      dy = e.clientY - down.y;
-    releaseDrag();
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      blocked = Date.now() + 210;
-      move(-Math.sign(dx));
-    }
+  stage.addEventListener('focusin', (e) => {
+    const target = e.target.closest('.print');
+    if (!target || !target.matches(':focus-visible') || current >= 0) return;
+    stage.scrollTop = stage.scrollLeft = 0;
+    const r = target.getBoundingClientRect(),
+      bounds = stage.getBoundingClientRect();
+    cam.pan(
+      r.x + r.width / 2 - (bounds.x + bounds.width / 2),
+      r.y + r.height / 2 - (bounds.y + bounds.height / 2),
+    );
   });
   const reset = () => {
     close();
-    spread(0);
-    era(0);
-    compare(4);
-    show(0);
-    root.focus({ preventScroll: true });
+    cam.resize();
+    cam.reset(true);
+    togglePure(false);
+    stage.focus({ preventScroll: true });
   };
   draw();
-  reset();
+  compare(4);
   document.fonts.ready.then(draw);
+  if (standalone) reset();
   return {
     reset,
     async prepareExit() {
       close();
-      const cover = $('.fn-cover');
-      if (scene !== 0) show(0);
+      togglePure(false);
       root.classList.remove('docking', 'entering');
-      if (!less()) await Promise.allSettled(cover.getAnimations().map((a) => a.finished));
+      await cam.reset();
     },
     getHeroPosterRect: () => $('.fn-poster img').getBoundingClientRect(),
     setDockingState: (flag) => root.classList.toggle('docking', flag),

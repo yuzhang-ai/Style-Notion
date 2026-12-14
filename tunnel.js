@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=2';
-import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=2';
+import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=3';
 
 /**
  * 「审美每日积累」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
@@ -218,9 +218,7 @@ function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress) {
       roughness: loadTex('./assets/textures/frame_roughness.jpg'),
     },
     linen: {
-      albedo: loadTex('./assets/textures/linen_albedo.jpg', { srgb: true }),
       normal: loadTex('./assets/textures/linen_normal.jpg'),
-      roughness: loadTex('./assets/textures/linen_roughness.jpg'),
     },
     paper: {
       normal: loadTex('./assets/textures/paper_normal.jpg'),
@@ -3734,6 +3732,25 @@ function initGallery() {
   scene.background = new THREE.Color(0x090a0d);
   // 极克制的大气衰减（杜绝远端弧廊坠入游戏黑雾盲区！）
   scene.fog = new THREE.FogExp2(0x090a0d, 0.0038);
+  const still = canvasWrap.querySelector('.gallery-still');
+  let revealed = false;
+  function revealScene() {
+    if (revealed) return;
+    revealed = true;
+    needsRender = true;
+    still?.classList.add('ready');
+    setTimeout(() => still?.remove(), 500);
+  }
+  // 发起传输后再同步构建环境贴图与反射目标。
+  const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 16);
+  const textureLoader = new THREE.TextureLoader();
+  let needsRender = true;
+  let posterTexReady = false;
+
+  const textures = loadGalleryTextures(textureLoader, maxAnisotropy, () => {
+    if (revealed) needsRender = true;
+    scheduleWarmUpIfReady();
+  });
   scene.environment = createGalleryEnvironment(renderer);
 
   const camera = new THREE.PerspectiveCamera(52, 1, 0.12, 130);
@@ -3830,16 +3847,6 @@ function initGallery() {
   addAccentSpotForObject('outer', issueAngles[0] + 0.022, 30, ARCH.frameCenterY + 0.22);
   addAccentSpotForObject('outer', reservedAngles[0], 20, ARCH.frameCenterY + 0.16);
   addAccentSpotForObject('inner', innerArchSpecs[0].theta, 18, ARCH.frameCenterY + 0.16);
-
-  const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 16);
-  const textureLoader = new THREE.TextureLoader();
-  let needsRender = true;
-  let posterTexReady = false;
-
-  const textures = loadGalleryTextures(textureLoader, maxAnisotropy, () => {
-    needsRender = true;
-    scheduleWarmUpIfReady();
-  });
 
   const plaqueW0 = 1.12;
   const plaqueH0 = plaqueW0 * (240 / 1280);
@@ -4313,6 +4320,7 @@ function initGallery() {
   }
 
   function stepToStop(direction) {
+    revealScene();
     const eps = 0.02;
     const base = navAnim ? navAnim.endT : targetT;
     const stopIdx =
@@ -4413,6 +4421,7 @@ function initGallery() {
   }
 
   function openViewer(issueIndex, triggerEl = null) {
+    revealScene();
     const issue = ISSUES[issueIndex];
     const exhibit = issueExhibits[issueIndex];
     if (!issue || !exhibit || !viewerEl) return;
@@ -4838,6 +4847,7 @@ function initGallery() {
         cancelNavAnim();
         targetT = currentT;
       }
+      revealScene();
       setTravelTarget(targetT + clamped * 0.0017, false);
     },
     { passive: false }
@@ -4918,6 +4928,7 @@ function initGallery() {
 
     const threshold = dragState.pointerType === 'touch' ? 10 : 6;
     if (!dragState.isDrag && dragState.totalMove > threshold) {
+      revealScene();
       dragState.isDrag = true;
       cancelNavAnim();
       targetT = currentT;
@@ -5216,6 +5227,7 @@ function initGallery() {
   function warmUpPipeline() {
     if (pipelineWarmedUp) return;
     pipelineWarmedUp = true;
+    requestAnimationFrame(revealScene);
     // 提前把所有贴图推送到 GPU 并预热完整主通路与运动态通路（含裁切面着色器变体），消除首次滑动/点击掉帧
     const allTex = [
       ...Object.values(textures.wall),
@@ -5519,6 +5531,16 @@ function initGallery() {
   updateScene(performance.now());
   scheduleWarmUpIfReady();
 
+  canvasWrap.onclick = null;
+  if (canvasWrap.pendingTap && initialT === 0 && !urlParams.has('issue')) {
+    const hit = hitTestInteractive(...canvasWrap.pendingTap);
+    const index = ISSUES.findIndex(issue => issue.id === hit);
+    if (index >= 0) openViewer(index);
+  }
+  delete canvasWrap.pendingTap;
+  if (initialT !== 0 || urlParams.get('issue') === '01') revealScene();
+  // 首图请求失败也不能永久遮挡展廊。
+  if (!revealed) setTimeout(revealScene, 12000);
   if (urlParams.get('issue') === '01') {
     openIssueDetail(0, { skipAnimation: true });
   }

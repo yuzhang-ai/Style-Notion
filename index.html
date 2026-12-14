@@ -7,13 +7,27 @@
   <meta name="description" content="审美每日积累：暖黑暗厅弧形展廊，当前已刊第 1 期「几何构成 / 包豪斯」KONSTRUKTION。">
   <meta name="theme-color" content="#090807">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23090807'/%3E%3Cpath d='M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3' fill='none' stroke='%23FBF5EA' stroke-width='1.5' stroke-linecap='square'/%3E%3Crect x='8.2' y='8.2' width='3.6' height='3.6' fill='%23DDA468'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="tunnel.css">
-  <link rel="stylesheet" href="issues/issue-01-bauhaus.css?v=2">
+  <link rel="stylesheet" href="tunnel.css?v=3">
+  <link rel="stylesheet" href="issues/issue-01-bauhaus.css?v=3">
+  <link rel="modulepreload" href="vendor/three.module.min.js">
+  <link rel="modulepreload" href="tunnel.js?v=3">
 </head>
 <body>
   <!-- 全屏 3D 弧形暗厅展廊 -->
   <main id="galleryStage" class="gallery-stage" aria-label="审美每日积累 3D 展廊">
-    <div id="canvasWrap" class="canvas-wrap"></div>
+    <div id="canvasWrap" class="canvas-wrap">
+      <picture class="gallery-still" aria-hidden="true">
+        <source media="(max-aspect-ratio: 7/10)" srcset="assets/view-tall.jpg">
+        <source media="(max-aspect-ratio: 5/4)" srcset="assets/view-square.jpg">
+        <img id="still" elementtiming="corridor" fetchpriority="high" src="assets/view-wide.jpg" draggable="false" alt="">
+      </picture>
+    </div>
+    <script>
+      // Keep the first tap on the poster while the module and renderer start.
+      document.getElementById('canvasWrap').onclick = function (event) {
+        this.pendingTap = [event.clientX, event.clientY];
+      };
+    </script>
 
     <!-- 顶部浮层导航（无实色黑栏） -->
     <header class="hud-top">
@@ -103,7 +117,7 @@
       <article class="fallback-card">
         <img
           class="fallback-poster"
-          src="assets/poster-09-bauhaus.jpg"
+          crossorigin="anonymous" src="assets/poster-09-bauhaus.jpg"
           width="1920"
           height="1080"
           alt="KONSTRUKTION 动态海报静帧：完整保留四周纸边与印刷标记"
@@ -119,6 +133,34 @@
     </main>
   </div>
 
+  <!-- Warm the textures in parallel with the renderer. -->
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/poster-09-bauhaus.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/outer_direct.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/inner_direct.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/floor_direct.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/outer_indirect.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/inner_indirect.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/floor_indirect.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/baked/ceiling_indirect.png">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/wall_albedo_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/floor_albedo_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/ceiling_albedo_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/wall_normal_trowel.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/wall_roughness.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/wall_ao.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/wall_macro_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/floor_normal_sharp.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/floor_roughness_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/floor_ao.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/floor_macro_clean.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/ceiling_normal.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/ceiling_roughness.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_albedo.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_normal.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_roughness.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/linen_normal.jpg">
+  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/paper_normal.jpg">
+
   <!-- 禁用脚本时的纯 HTML 真实内容入口 -->
   <noscript>
     <style>
@@ -128,6 +170,6 @@
     </style>
   </noscript>
 
-  <script type="module" src="tunnel.js?v=2"></script>
+  <script type="module" src="tunnel.js?v=3"></script>
 </body>
 </html>

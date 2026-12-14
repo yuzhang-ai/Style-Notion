@@ -131,18 +131,12 @@ export const art = (w) =>
   w.image
     ? `<img src="${w.image}" alt="${w.title}" decoding="async" draggable="false">`
     : svg(diagram(w.diagram));
-// 封面是一组连续的可点击版块，照片在左下方沿圆弧展开。
+// The title block belongs to the same sheet as the 24 works.
 export function cover() {
   const rays = repeat(36, (i) => turn(rect(296, 56, 8, 130, P), 10 * i));
-  return `<div class="fn-mural">
-  <button data-art="18" aria-label="看动态构成" class="fn-disc">${svg(circle(300, 300, 300, R) + spin(rays + circle(300, 300, 77, K) + circle(300, 300, 19, Y)))}</button>
-  <button data-art="1" aria-label="看圆弧的排列" class="fn-blue">${svg(rect(0, 0, 600, 300, B) + repeat(3, (i) => `<path d="M${i * 200} 0a186 150 0 0 1 0 300Z" fill="${P}"/>`), '0 0 600 300')}</button>
-  <button data-art="10" class="fn-house" aria-label="看德绍校舍"><img src="assets/bauhaus-dessau-building.jpg" alt="德绍包豪斯校舍" draggable="false"></button>
-  <button data-art="12" class="fn-slope" aria-label="看魏玛展览海报">${svg(rect(0, 0, 600, 600, Y) + path('M0 0H600L0 600Z', K) + circle(431, 431, 106, R))}</button>
-  <button data-art="21" class="fn-poster" aria-label="看展廊原画"><img src="assets/poster-09-bauhaus-1280.jpg" alt="KONSTRUKTION" draggable="false"></button>
- </div>`;
+  return `<button data-art="18" aria-label="看动态构成" class="rotor">${svg(circle(300, 300, 300, R) + spin(rays + circle(300, 300, 77, K) + circle(300, 300, 19, Y)))}</button>
+  <button data-art="1" aria-label="看圆弧的排列" class="arc">${svg(rect(0, 0, 300, 600, B) + repeat(3, (i) => `<path d="M0 ${i * 200}a150 194 0 0 0 300 0Z" fill="${P}"/>`), '0 0 300 600')}</button>`;
 }
-
 export const templates = [
   ['音乐节', 'Frequenz', 'MUSIC FESTIVAL', '20:00  /  HALL 02', 'GET TICKETS'],
   ['咖啡店', 'Morgen', 'COFFEE ROASTERS', '08:00  /  OPEN DAILY', 'SEE MENU'],

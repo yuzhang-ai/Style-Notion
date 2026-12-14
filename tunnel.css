@@ -103,6 +103,19 @@ button:focus-visible {
 
 /* 镜头暗角与细微 CMOS 传感器微颗粒已移入 WebGL 线性 HDR 后期管线，避免 CSS 粗噪点叠加 */
 
+/* 同机位静帧先于 WebGL 显示，实时画面就绪后交还控制。 */
+.gallery-still, .gallery-still img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.gallery-still { z-index: 1; transition: opacity 420ms ease; }
+.gallery-still img { object-fit: cover; object-position: 75% 45%; }
+.gallery-still.ready { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .gallery-still { transition: none; } }
+
 .tunnel-canvas {
   display: block;
   width: 100%;
