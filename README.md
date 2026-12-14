@@ -1,40 +1,40 @@
-# 审美笔记 · Style Notion
+<p align="center">
+  <a href="https://yuzhang-ai.github.io/Style-Notion/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/view-wide.webp">
+      <img src="assets/view-day-wide.webp" width="100%" alt="穿过弧形展廊，沿着两侧的画框翻开审美笔记">
+    </picture>
+  </a>
+</p>
 
-一座不定期更新的线上展廊。每期选一种视觉风格，沿着作品找它的来路，再试着把它用到今天的设计里。
+<h1 align="center">审美笔记 · Style Notion</h1>
 
-**[走进展廊](https://yuzhang-ai.github.io/Style-Notion/)**　·　[直达第一期「包豪斯」](https://yuzhang-ai.github.io/Style-Notion/2026-12-11.html)
+<p align="center">
+  <strong>这是一座艺术展廊，也是我的审美笔记本。</strong>
+</p>
+<p align="center">
+  邀请你走进不同的视觉风格，去欣赏，去体验，去创造。
+</p>
+<p align="center">
+  <a href="https://yuzhang-ai.github.io/Style-Notion/"><strong>翻开审美笔记 ↗</strong></a>
+</p>
 
-<a href="https://yuzhang-ai.github.io/Style-Notion/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/view-wide.webp">
-    <img src="assets/view-day-wide.webp" width="100%" alt="弧形展廊里，吊灯沿着天窗伸向转角，右侧挂着第一期包豪斯海报">
-  </picture>
-</a>
+<br>
 
-用滚轮、拖动或方向键沿展墙漫游，手机上直接滑动。点右上角的小天体仪，看看同一幅画在天光和夜灯下有什么不同。
+## 写在扉页
 
-## 01　包豪斯 · 当几何开始工作
+一段电影片头、一张海报，甚至网页里的一个转场，都可能让人停下来多看几秒。
 
-在彼得·凯勒的摇篮上，圆弧决定了摇动的轨迹。在《早间新闻》的片头里，一个圆点能把其他圆点挤开。把这个圆放进演出购票页，它又能做什么？
+点击收藏的那一刻，我们记住了「好看」。等到自己要做一张海报、设计一个网页时，还能想起它为什么好看吗？
 
-这一期把 24 件作品与案例排在一面可以自由平移、缩放的展墙上。可以从任意一件开始，也可以沿着这条线索逛。
+这是我想做这本笔记的原因。我会不定期选一种视觉风格，收集打动我的作品，追溯它的起源与演变，再看看今天的设计师怎样运用它。
 
-1. **看一张海报。** 找到施密特为 1923 年包豪斯展览设计的海报。沿着圆里那张侧脸的鼻梁往外看，视线会落在哪一行字上？
-2. **拆一个网页。** 逐步打开网格、字级、色块和动效。唱片开始旋转时，购票按钮为什么留在原地？
-3. **带走自己的版本。** 在「构成工坊」换标题、调整图文比例和配色，导出 PNG、SVG 或复制代码。
+## 你可以怎样读这本笔记
 
-[进入第一期](https://yuzhang-ai.github.io/Style-Notion/2026-12-11.html)　·　[作品目录与出处](issues/collection.js)
+**先凭直觉逛。** 点开一张吸引你的海报。每种风格都有自己的版面、色彩和交互节奏，连你浏览作品的方式也会跟着变。
 
-## 本地运行
+**再带着问题看。** 把不同时代的作品放在一起看。一张旧海报上的构图，今天还能用在网页上吗？同样一块红色，为什么在这里会先被看见，换个位置就安静了？
 
-在仓库根目录启动静态服务器，无需安装前端依赖或构建。
+**最后，动手试一试。** 改一改比例，换一组颜色，看看画面发生了什么。喜欢的原作可以沿着展签找到出处，收藏到自己的书签里。自己做的练习，也可以导出带走。
 
-```sh
-python -m http.server 8000 --bind 127.0.0.1
-```
-
-打开 [本地展廊](http://127.0.0.1:8000/)。展廊使用 Three.js 和 WebGL，浏览器不支持 WebGL 时可从列表直接进入专题。
-
-展廊入口在 [index.html](index.html)，空间与光照在 [tunnel.js](tunnel.js)，期次与展位在 [gallery-data.js](gallery-data.js)。原作、开源案例与本站绘制的示意图在展签中分别标明，复用素材前请查看对应来源和许可。
-
-同系列阅读　[AI 每日简报](https://yuzhang-ai.github.io/ai-daily/)
+<p align="center"><sub>愿你下次动手时，想起的不只是那张图，还有其中一个用得上的细节。</sub></p>
