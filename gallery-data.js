@@ -1,5 +1,5 @@
 /**
- * 「审美每日积累」真实已刊数据与建筑预留展位配置
+ * 「审美笔记」真实已刊数据与建筑预留展位配置
  *
  * 原则：
  * 1. ISSUES 仅包含已核对的真实发布内容；已刊数量与查看层分母严格由 ISSUES.length 计算。
@@ -8,7 +8,7 @@
  */
 
 export const SITE_META = {
-  name: '审美每日积累',
+  name: '审美笔记',
   sisterName: 'AI 每日简报',
   sisterUrl: 'https://yuzhang-ai.github.io/ai-daily/',
 };

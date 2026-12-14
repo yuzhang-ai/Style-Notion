@@ -1,9 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
-import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=2';
+import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=3';
 import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=3';
 
 /**
- * 「审美每日积累」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
+ * 「审美笔记」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
  * - 4K 离线多反弹辐射度全局光 + 像素级近接触锐影/外扩半影（随展签淡隐同步联动）
  * - 真实高动态范围（HDR）光学轨道射灯（深防眩反光杯内壁渐变 + 高动态灯芯 + 视角相关软晕与 f/8 微弱衍射星芒 + 槽内溢光）
  * - 细磨混凝土地面（分块色差/粗糙度批次差 + 宏观找平波浪畸变反射 + 微倒角切缝跨缝反射错位 + 亮灯与画作真实平面倒影）
@@ -45,6 +45,22 @@ const TRACK_Y = ARCH.wallHeight - 0.038;
 
 const BAKED_DIRECT_SCALE = 3.2;
 const BAKED_INDIRECT_SCALE = 1.2;
+
+// One sky for the ceiling, both walls, the floor and their planar reflections.
+// Back-project each point along the sun direction onto the clerestory above it.
+const daylight = { value: 0 };
+const skylightGLSL = `
+  uniform float uDay;
+  float skylight(vec3 worldPos) {
+    vec2 roof = worldPos.xz + vec2(0.53, 0.24) * (5.15 - worldPos.y);
+    float arc = atan(-roof.y, roof.x) * 40.0;
+    float edge = abs(length(roof) - 40.0);
+    float gap = abs(mod(arc + 1.6, 3.2) - 1.6);
+    float pen = 0.018 + max(0.0, 5.15 - worldPos.y) * 0.038;
+    float light = 1.0 - smoothstep(0.72 - pen, 0.72 + pen, edge);
+    return light * smoothstep(0.105 - pen, 0.105 + pen, gap);
+  }
+`;
 
 const VIEWER_STATE = {
   ROAMING: 'ROAMING',
@@ -217,9 +233,6 @@ function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress) {
       normal: loadTex('./assets/textures/frame_normal.jpg'),
       roughness: loadTex('./assets/textures/frame_roughness.jpg'),
     },
-    linen: {
-      normal: loadTex('./assets/textures/linen_normal.jpg'),
-    },
     paper: {
       normal: loadTex('./assets/textures/paper_normal.jpg'),
     },
@@ -380,6 +393,7 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
     uDirectLM: { value: directMap },
     uIndirectLM: { value: indirectMap },
     uWallRadius: { value: radius },
+    uOak: { value: textures.frame.albedo },
     uTrackRadius: { value: trackR },
     uTrackY: { value: TRACK_Y - 0.19 },
     uWallHeight: { value: ARCH.wallHeight },
@@ -387,6 +401,7 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
     uThetaMax: { value: ARCH.thetaMax },
     uDirectScale: { value: BAKED_DIRECT_SCALE },
     uIndirectScale: { value: BAKED_INDIRECT_SCALE },
+    uDay: daylight,
     uCasterCount: { value: Math.min(shadowCasters.length, MAX_CASTERS) },
     uCasterRects: { value: casterRects },
     uCasterMeta: { value: casterMeta },
@@ -412,6 +427,7 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
         uniform sampler2D uDirectLM;
         uniform sampler2D uIndirectLM;
         uniform float uWallRadius;
+        uniform sampler2D uOak;
         uniform float uTrackRadius;
         uniform float uTrackY;
         uniform float uWallHeight;
@@ -419,6 +435,7 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
         uniform float uThetaMax;
         uniform float uDirectScale;
         uniform float uIndirectScale;
+        ${skylightGLSL}
         uniform int uCasterCount;
         uniform vec4 uCasterRects[${MAX_CASTERS}];
         uniform vec4 uCasterMeta[${MAX_CASTERS}];
@@ -468,6 +485,38 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
           // 靠墙脚 16cm 极微弱的自然落灰与保洁微擦痕过渡
           float scuffNoise = texture2D(uMacroMap, vec2(wArc * 0.32, wY * 2.1)).r;
           float bottomWear = exp(-wY * 10.5) * (0.035 + 0.045 * scuffNoise);
+
+          if (uWallRadius < 40.0) {
+            // Rift-cut timber with recessed joints at the edges of each curved panel.
+            float board = floor(wArc / 0.96);
+            float seed = fract(sin(board * 71.23) * 4375.12);
+            float groove = abs(mod(wArc + 0.48, 0.96) - 0.48);
+            float grain = texture2D(uOak, vec2(wY / 3.2 + seed, wArc * 0.93 + seed)).r;
+            float edge = (1.0 - smoothstep(0.002, 0.008 + fwWall, groove)) * min(1.0, 0.014 / fwWall);
+            float rib = 0.5 + 0.5 * cos((wArc + 0.48) * 6.283185 / 0.032);
+            float fluting = (1.0 - smoothstep(0.055, 0.058 + fwWall, groove)) * (1.0 - smoothstep(0.006, 0.022, fwWall));
+            vec3 timber = vec3(0.148, 0.102, 0.072) * mix(0.80, 1.13, seed) * (0.24 + 32.0 * grain);
+            diffuseColor.rgb = timber * (1.0 - 0.68 * edge - fluting * 0.42 * rib);
+          } else {
+            // Horizontal bedding and fine open joints in pale limestone.
+            float vein = texture2D(uMacroMap, vec2(wArc * 0.105, wY * 1.48 + trowelSweep * 0.18)).r;
+            float jointY = abs(mod(wY - 0.14, 1.38) - 0.69);
+            float jointX = abs(mod(wArc + 1.25, 2.5) - 1.25);
+            vec2 pixel = max(fwidth(vec2(wArc, wY)), vec2(0.002));
+            vec2 seam = (1.0 - smoothstep(vec2(0.0), pixel + 0.006, vec2(jointX, jointY))) * min(vec2(1.0), 0.009 / pixel);
+            diffuseColor.rgb *= vec3(1.13, 1.095, 1.025) * (0.89 + vein * 0.23) * (1.0 - max(seam.x, seam.y) * 0.41);
+          }
+
+          // Dark celadon bays mark the bend. A fine reeded surface catches the grazing light.
+          float station = mod(wTheta * 40.0 - 16.755 + 2.50, 20.0);
+          float deepBay = (uWallRadius > 40.0) ? station - 7.5 : station - 12.5;
+          float inBay = 1.0 - smoothstep(2.494, 2.506, abs(deepBay));
+          float split = abs(abs(deepBay) - 2.5);
+          float joint = (1.0 - smoothstep(0.013, 0.025 + fwWall, split)) * min(1.0, 0.04/fwWall);
+          float reed = 0.5 + 0.5 * cos(wArc * 6.283185 / 0.062);
+          vec3 glaze = vec3(0.032,0.050,0.045) * (0.73 + 0.55 * trowelSweep);
+          glaze *= 1.0 - reed * 0.32 * (1.0 - smoothstep(0.012,0.047,fwWall));
+          diffuseColor.rgb = mix(diffuseColor.rgb,glaze,inBay) * (1.0 - joint * 0.84);
           diffuseColor.rgb *= (1.0 - bottomWear);
         }`
       )
@@ -558,6 +607,14 @@ function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
             bakedDir * 1.24 * microRelief * contactShadowDir +
             bakedInd * 1.38 * contactShadowInd
           );
+          float skyView = 0.60 + 0.44 * smoothstep(0.0, 3.2, lmY);
+          vec3 sky = vec3(2.48, 2.62, 2.64) * skyView * (0.96 + 0.04 * cos(lmArc * 1.9635));
+          vec3 sun = vec3(5.6, 4.65, 3.42) * skylight(vArchWorldPos);
+          vec3 wallLight = sky * mix(contactShadowInd, contactShadowDir, 0.35) + sun * contactShadowDir;
+          reflectedLight.indirectDiffuse *= 1.0 - uDay * 0.65;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * wallLight * uDay * mix(1.0, microRelief, 0.45);
+          // Low grazing light above the skirting after dark.
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.29,0.17,0.072) * exp(-lmY * 4.0) * (1.0-uDay);
 
           // 批刀压光处真实掠射高光各向异性（在陡峭顶射光下呈现真实的石灰抹刀丝光起伏！）
           vec3 viewDirV = normalize(geometryViewDir);
@@ -621,6 +678,7 @@ function createFloorPBRMaterial({ textures, reflectionTexture, reflectionMatrixU
     uThetaMax: { value: ARCH.thetaMax },
     uDirectScale: { value: BAKED_DIRECT_SCALE },
     uIndirectScale: { value: BAKED_INDIRECT_SCALE },
+    uDay: daylight,
     uFloorLamps: { value: flLampPos },
     uFloorLampDirs: { value: flLampDir },
     uFloorLampCount: { value: Math.min(litLamps.length, MAX_FL_LAMPS) },
@@ -652,6 +710,7 @@ function createFloorPBRMaterial({ textures, reflectionTexture, reflectionMatrixU
         uniform float uThetaMax;
         uniform float uDirectScale;
         uniform float uIndirectScale;
+        ${skylightGLSL}
         uniform vec4 uFloorLamps[${MAX_FL_LAMPS}];
         uniform vec3 uFloorLampDirs[${MAX_FL_LAMPS}];
         uniform int uFloorLampCount;
@@ -714,6 +773,24 @@ function createFloorPBRMaterial({ textures, reflectionTexture, reflectionMatrixU
 
           // 靠墙 32cm 边缘微尘/收哑过渡 + 中央人行微抛光足迹路径
           float dWallEdge = min(max(0.0, uOuterRadius - fRad), max(0.0, fRad - uInnerRadius));
+          // Sweeping terrazzo inlay, interrupted only by the expansion joints.
+          float across = fRad - uInnerRadius;
+          float turn = sin((fArc - 12.6) * 0.425);
+          float channel = across - 0.83 - 0.57 * turn;
+          float aa = max(fwidth(channel), 0.002);
+          float green = 1.0 - smoothstep(-aa,aa,channel);
+          float cream = 1.0 - smoothstep(0.060-aa,0.060+aa,abs(channel-0.115));
+          float brass = (1.0 - smoothstep(0.007,0.015 + aa,abs(channel))) * min(1.0,0.025/aa);
+          float outerBand = smoothstep(3.92-aa,3.92+aa,across);
+          vec3 stone = mix(vec3(1.09,1.036,0.966), vec3(0.27,0.415,0.37), green);
+          stone = mix(stone,vec3(0.50,0.48,0.43),outerBand);
+          stone = mix(stone,vec3(1.76,1.64,1.35),cream);
+          diffuseColor.rgb *= stone;
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.45,0.23,0.082),brass);
+          vec2 chipUv = vec2(fArc,across) * 41.0;
+          float flake = slabHash(dot(floor(chipUv),vec2(1.0,71.0)));
+          float chips = 1.0 - smoothstep(0.13,0.28,length(fract(chipUv) - 0.5));
+          diffuseColor.rgb *= 1.0 + (flake - 0.5) * chips * (1.0 - smoothstep(0.22,0.78,aa*41.0));
           float dustPattern = texture2D(uMacroMap, vec2(fArc * 0.38, fRad * 1.9)).r;
           diffuseColor.rgb *= (1.0 - exp(-dWallEdge * 6.5) * (0.04 + 0.05 * dustPattern));
         }`
@@ -785,6 +862,14 @@ function createFloorPBRMaterial({ textures, reflectionTexture, reflectionMatrixU
           reflectedLight.directDiffuse = vec3(0.0);
           reflectedLight.directSpecular = vec3(0.0);
           reflectedLight.indirectDiffuse = diffuseColor.rgb * (bakedDir * 1.06 + bakedInd * 1.36 + portalDiffuse);
+          float pendantX = mod(flArc - 19.2 + 4.8, 9.6) - 4.8;
+          vec2 pendantOffset = vec2(pendantX, flRad - 40.0);
+          reflectedLight.indirectDiffuse += (1.0-uDay) * diffuseColor.rgb * vec3(0.50,0.32,0.19)
+            * exp(-dot(pendantOffset,pendantOffset) * 0.56);
+          float daylightEdge = smoothstep(0.0, 0.64, min(flRad-uInnerRadius, uOuterRadius-flRad));
+          vec3 floorSky = vec3(1.92,2.02,2.14) * (0.62 + 0.38 * daylightEdge);
+          vec3 floorSun = vec3(6.25,5.28,3.88) * skylight(vFloorWorldPos);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * uDay * (floorSky + floorSun);
 
           // 物理距离自适应的现浇水磨混凝土地坪微起伏（克制真实，彻底消除“液态正弦 S 波”油光假象，同时仅在前景真实伸缩缝处产生板块折角！）
           float camDist = max(1.0, length(cameraPosition - vFloorWorldPos));
@@ -906,6 +991,7 @@ function createCeilingPBRMaterial(textures) {
     uThetaMin: { value: ARCH.thetaMin },
     uThetaMax: { value: ARCH.thetaMax },
     uIndirectScale: { value: BAKED_INDIRECT_SCALE },
+    uDay: daylight,
   };
 
   mat.onBeforeCompile = (shader) => {
@@ -927,6 +1013,7 @@ function createCeilingPBRMaterial(textures) {
         uniform float uThetaMin;
         uniform float uThetaMax;
         uniform float uIndirectScale;
+        ${skylightGLSL}
         varying vec3 vCeilWorldPos;`
       )
       .replace(
@@ -961,6 +1048,10 @@ function createCeilingPBRMaterial(textures) {
           reflectedLight.directDiffuse = vec3(0.0);
           reflectedLight.directSpecular = vec3(0.0);
           reflectedLight.indirectDiffuse = diffuseColor.rgb * (cleanCeil * 0.68);
+          float skyGlass = skylight(vCeilWorldPos);
+          reflectedLight.indirectDiffuse += (1.0-uDay) * skyGlass * vec3(0.009,0.012,0.019);
+          reflectedLight.indirectDiffuse += uDay * (diffuseColor.rgb * vec3(3.6,3.85,4.1)
+            + skyGlass * vec3(1.8,1.97,2.18));
           reflectedLight.indirectSpecular *= 0.14;
         }`
       );
@@ -2040,7 +2131,7 @@ function drawCuratorialPanelCanvas(canvas, issue) {
 
   ctx.font = `600 66px ${sans}`;
   ctx.fillStyle = '#18181a';
-  ctx.fillText('审美每日积累', 88, 250);
+  ctx.fillText('审美笔记', 88, 250);
 
   ctx.font = `400 34px ${mono}`;
   ctx.fillStyle = '#34322f';
@@ -2450,7 +2541,14 @@ function createPlanarMirrorGlazingMaterial({ planarTexture, planarMatrixUniform,
 
         vec4 clipP = uGlassReflMatrix * vec4(vWorldPos, 1.0);
         vec2 reflUv = (clipP.xy / max(clipP.w, 0.0001)) * 0.5 + 0.5 + waveOff;
-        vec3 reflCol = texture2D(uGlassRefl, clamp(reflUv, vec2(0.004), vec2(0.996))).rgb;
+        // Filter only the reflected image. Keep the print and frame at native resolution.
+        vec2 px = 0.62 / vec2(textureSize(uGlassRefl, 0));
+        vec2 uv = clamp(reflUv, vec2(0.006), vec2(0.994));
+        vec3 reflCol = 0.25 * (
+          texture2D(uGlassRefl, uv + px).rgb + texture2D(uGlassRefl, uv - px).rgb +
+          texture2D(uGlassRefl, uv + vec2(px.x,-px.y)).rgb +
+          texture2D(uGlassRefl, uv + vec2(-px.x,px.y)).rgb
+        );
         float wallBand = exp(-pow((vUv.y - (0.56 - vUv.x * 0.14)) / 0.34, 2.0));
         float upperTrackGlint = exp(-pow((vUv.y - (0.86 - vUv.x * 0.08)) / 0.09, 2.0)) * (0.45 + 0.55 * sin(vUv.x * 7.5 + 0.8));
         vec3 roomAmbientRefl = (
@@ -2798,7 +2896,8 @@ function buildReservedExhibit(slot, theta, side, maxAnisotropy, textures, reflLa
 
   const backplateMat = new THREE.MeshStandardMaterial({
     map: matTex,
-    normalMap: textures.linen.normal,
+    // The unprinted mat and the poster share a fine paper grain.
+    normalMap: textures.paper.normal,
     normalScale: new THREE.Vector2(0.32, 0.32),
     roughness: 0.94,
     metalness: 0.0,
@@ -3427,7 +3526,7 @@ function createPostPipeline(renderer) {
 
         // 24mm 蔡司级全画幅广角镜头克制横向色散（中心零色散，外缘仅 ~0.4-1.1px 真实微色边）
         float caMask = smoothstep(0.32, 0.98, rNorm) * mix(1.0, 0.12, uFocusMix);
-        vec2 caOff = normalize(centered + vec2(1e-5)) * texel * (1.10 * caMask);
+        vec2 caOff = normalize(centered + vec2(1e-5)) * texel * (0.36 * caMask);
         float hdrR = texture2D(tScene, clamp(uvLens + caOff, vec2(0.0), vec2(1.0))).r;
         float hdrG = texture2D(tScene, uvLens).g;
         float hdrB = texture2D(tScene, clamp(uvLens - caOff, vec2(0.0), vec2(1.0))).b;
@@ -3437,25 +3536,32 @@ function createPostPipeline(renderer) {
         vec3 bloomWide = texture2D(tBloomWide, uvLens).rgb;
         vec3 diffractionSum = texture2D(tDiffraction, uvLens).rgb;
 
-        // 真实光学 PSF 亮源预柔和卷积（仅在亮像素或高光邻域执行 4 邻域采样，零视觉差异同时省去全屏 ~92% 冗余采样！）
-        float centerLum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-        if (centerLum > 0.95 || (bloomTight.r + bloomTight.g + bloomTight.b) > 0.05) {
-          vec3 hN1 = texture2D(tScene, uvLens + vec2(texel.x, 0.0)).rgb;
-          vec3 hN2 = texture2D(tScene, uvLens - vec2(texel.x, 0.0)).rgb;
-          vec3 hN3 = texture2D(tScene, uvLens + vec2(0.0, texel.y)).rgb;
-          vec3 hN4 = texture2D(tScene, uvLens - vec2(0.0, texel.y)).rgb;
-          float maxNeighLum = max(
-            centerLum,
-            max(
-              max(dot(hN1, vec3(0.2126, 0.7152, 0.0722)), dot(hN2, vec3(0.2126, 0.7152, 0.0722))),
-              max(dot(hN3, vec3(0.2126, 0.7152, 0.0722)), dot(hN4, vec3(0.2126, 0.7152, 0.0722)))
-            )
-          );
-          float hdrPsfMix = smoothstep(1.35, 4.5, maxNeighLum) * 0.68;
-          if (hdrPsfMix > 0.005) {
-            vec3 hdrSmooth = (hdr * 2.0 + hN1 + hN2 + hN3 + hN4) / 6.0;
-            hdr = mix(hdr, hdrSmooth, hdrPsfMix);
-          }
+        // Share the four neighbours between the edge resolve and optical bloom.
+        // Use compressed luminance so a bright window cannot pull dark frame edges outwards.
+        vec3 hN1 = texture2D(tScene, uvLens + vec2(texel.x, 0.0)).rgb;
+        vec3 hN2 = texture2D(tScene, uvLens - vec2(texel.x, 0.0)).rgb;
+        vec3 hN3 = texture2D(tScene, uvLens + vec2(0.0, texel.y)).rgb;
+        vec3 hN4 = texture2D(tScene, uvLens - vec2(0.0, texel.y)).rgb;
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        float centerLum = dot(hdr,luma);
+        vec4 values = vec4(dot(hN1,luma),dot(hN2,luma),dot(hN3,luma),dot(hN4,luma));
+        float maxNeighLum = max(max(values.x,values.y),max(values.z,values.w));
+        float hi = max(maxNeighLum,centerLum);
+        float lo = min(centerLum,min(min(values.x,values.y),min(values.z,values.w)));
+        float contrast = (hi-lo)/(hi+0.018);
+        if (contrast > 0.29) {
+          vec4 perceptual = sqrt(max(values,vec4(0.0)));
+          vec2 tangent = vec2(perceptual.z-perceptual.w, perceptual.y-perceptual.x);
+          tangent *= inversesqrt(max(dot(tangent,tangent),0.00001));
+          vec2 stepUV = texel * tangent * 0.84;
+          vec3 along = 0.5 * (texture2D(tScene,uvLens+stepUV).rgb + texture2D(tScene,uvLens-stepUV).rgb);
+          vec3 crossMean = 0.25 * (hN1+hN2+hN3+hN4);
+          float edgeMix = smoothstep(0.29,0.82,contrast) * mix(0.64,0.24,uFocusMix);
+          hdr = mix(hdr,mix(along,crossMean,0.27),edgeMix);
+        }
+        float hdrPsfMix = smoothstep(1.35,4.5,hi) * 0.68;
+        if (hdrPsfMix > 0.005) {
+          hdr = mix(hdr,(hdr*1.5+hN1+hN2+hN3+hN4)/5.5,hdrPsfMix);
         }
 
         // 真实 f/5.6 景深与像场边缘光学柔化（克制底边柔化，保留前景地面颗粒清晰度，同时自然微柔远端 15m 弯道！）
@@ -3583,7 +3689,6 @@ function createPostPipeline(renderer) {
     innerGlassRT = new THREE.WebGLRenderTarget(glW, glH, { ...rtOpts, depthBuffer: true });
 
     diffMat.uniforms.uAspect.value = rw / Math.max(rh, 1);
-    compositeMat.uniforms.uResolution.value.set(rw, rh);
     brightMat.uniforms.uSrcTexel.value.set(1 / rw, 1 / rh);
     return {
       reflOutputTexture: reflBlurB.texture,
@@ -3662,6 +3767,8 @@ function createPostPipeline(renderer) {
       blurPass(bloomWideA, bloomWideB, bloomWideA, 2.40);
     }
 
+    // Offsets must follow the actual source buffer when the camera is moving.
+    compositeMat.uniforms.uResolution.value.set(srcW, srcH);
     compositeMat.uniforms.tScene.value = activeRT.texture;
     compositeMat.uniforms.tBloomTight.value = bloomTightA.texture;
     compositeMat.uniforms.tBloomWide.value = bloomWideA.texture;
@@ -3688,6 +3795,88 @@ function showFallback() {
   const fallback = document.getElementById('fallbackView');
   if (stage) stage.hidden = true;
   if (fallback) fallback.hidden = false;
+}
+
+// Suspended opal glass. Instance the repeating fittings so a run of lamps
+// costs three draw calls per pass, including the floor and glazing passes.
+function addPendants(scene) {
+  const fittings = [], drops = [], shades = [];
+  const matrix = new THREE.Matrix4();
+  function put(list, theta, across, height, radius, halfHeight) {
+    const r = ARCH.centerRadius + across;
+    list.push(matrix.makeScale(radius, halfHeight, radius)
+      .setPosition(r * Math.cos(theta), height, -r * Math.sin(theta)).clone());
+  }
+  const sizes = [
+    [-0.54, 3.76, 0.256, 0.205],
+    [ 0.03, 3.29, 0.360, 0.255],
+    [ 0.56, 4.12, 0.185, 0.150],
+  ];
+  for (const arc of [19.2, 28.8, 38.4]) {
+    const theta = arc / ARCH.centerRadius;
+    for (const [cross, y, radius, rise] of sizes) {
+      const top = y + rise;
+      put(drops, theta, cross, (ARCH.wallHeight + top) / 2, 0.009, (ARCH.wallHeight - top) / 2);
+      put(fittings, theta, cross, ARCH.wallHeight - 0.043, 0.072, 0.048);
+      // Spun brass canopy, stepped collar and retaining nut, seated into the glass.
+      put(fittings, theta, cross, top - 0.004, radius * 0.32, 0.018);
+      put(fittings, theta, cross, top + 0.041, radius * 0.205, 0.030);
+      put(fittings, theta, cross, top + 0.077, radius * 0.095, 0.012);
+      put(fittings, theta, cross, y - rise + 0.002, radius * 0.134, 0.009);
+      put(fittings, theta, cross, y - rise - 0.014, radius * 0.070, 0.009);
+      put(shades, theta, cross, y, radius, rise);
+    }
+  }
+  function batch(parts, geometry, material) {
+    const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
+    parts.forEach((m, i) => mesh.setMatrixAt(i, m));
+    scene.add(mesh);
+  }
+  const cylinder = new THREE.CylinderGeometry(1, 1, 2, 24);
+  batch(drops, cylinder, new THREE.MeshBasicMaterial({ color: 0x241e18 }));
+  batch(fittings, cylinder, new THREE.MeshStandardMaterial({
+    color: 0xad824c, metalness: 0.82, roughness: 0.27, envMapIntensity: 1.45,
+  }));
+
+  // Thin polished exterior over a diffusing opal layer. Work in local coordinates
+  // for the flutes so they follow the shade in both the camera and its reflections.
+  const opal = new THREE.MeshStandardMaterial({
+    color: 0xe9e6de, roughness: 0.22, envMapIntensity: 0.45,
+  });
+  opal.onBeforeCompile = (shader) => {
+    shader.uniforms.uDay = daylight;
+    shader.vertexShader = 'varying vec3 vShade;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvShade = position;'
+    );
+    shader.fragmentShader = 'uniform float uDay;\nvarying vec3 vShade;\n' + shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `vec3 p = normalize(vShade);
+       vec3 N = inverseTransformDirection(normal, viewMatrix);
+       vec3 V = inverseTransformDirection(geometryViewDir, viewMatrix);
+       float ndv = clamp(dot(N,V),0.0,1.0);
+       float rim = pow(1.0 - ndv, 2.35);
+       float collar = smoothstep(0.78,1.0,p.y);
+       float foot = smoothstep(0.952,1.0,-p.y);
+       float phi = atan(p.z,p.x) * 48.0;
+       float visibility = 1.0 - smoothstep(1.3,3.1,fwidth(phi));
+       float flute = visibility * (1.0 - smoothstep(0.77,0.98,abs(p.y)));
+       vec3 facet = normalize(N + vec3(-p.z,0.0,p.x) * sin(phi) * flute * 0.028);
+       vec3 reflected = reflect(-V,facet);
+       float skylightBand = smoothstep(0.10,0.55,reflected.y) *
+         (1.0 - smoothstep(0.22,0.42,abs(reflected.x + 0.33 * reflected.z)));
+       float glint = pow(max(0.0,dot(reflected, normalize(vec3(0.68,0.52,0.51)))),42.0);
+       float lampCore = exp(-1.7 * pow(abs(p.y - 0.08),2.0)) * pow(ndv,0.88);
+       vec3 lit = vec3(0.36,0.20,0.086) + vec3(1.85,1.21,0.58) * lampCore;
+       vec3 unlit = vec3(0.70,0.625,0.495) * (0.70 + 0.38 * N.y + 0.10 * N.x);
+       vec3 milk = mix(lit,unlit,uDay) * (1.0 + 0.105 * flute * cos(phi));
+       milk *= (1.0 - 0.63 * collar) * (1.0 - 0.62 * foot) * (1.0 - 0.44 * rim);
+       vec3 gloss = vec3(0.88,0.94,1.0) * skylightBand * mix(0.18,0.52,uDay);
+       gloss += vec3(1.0,0.84,0.63) * glint * 0.70;
+       outgoingLight = milk + outgoingLight * 0.23 + gloss + vec3(0.16,0.15,0.13) * rim;
+       #include <opaque_fragment>`
+    );
+  };
+  batch(shades, new THREE.SphereGeometry(1, 64, 40), opal);
 }
 
 function initGallery() {
@@ -3911,6 +4100,7 @@ function initGallery() {
   scene.add(floorMesh);
 
   // 4. 嵌入式双灯槽声学吊顶 + HDR 光学轨道射灯 + 建筑机电细节 + 远端弯道下一展厅天光门洞（为深廊与画框玻璃提供真实建筑远景倒影！）
+  addPendants(scene);
   const ceilingMat = createCeilingPBRMaterial(textures);
   const { updateLampGlare } = buildRecessedCeilingAndFixtures(
     scene,
@@ -4039,9 +4229,6 @@ function initGallery() {
 
   // UI 引用
   const brandLink = document.getElementById('brandHome');
-  const publishedCountEl = document.getElementById('publishedCount');
-  const prevBtn = document.getElementById('btnPrev');
-  const nextBtn = document.getElementById('btnNext');
   const hudHintEl = document.getElementById('hudHint');
   const issueA11yBtn = document.getElementById('issueA11yBtn');
 
@@ -4059,9 +4246,6 @@ function initGallery() {
   const issueTransitionLayerEl = document.getElementById('issueTransitionLayer');
   const issueAppShellEl = document.getElementById('issueAppShell');
 
-  if (publishedCountEl) {
-    publishedCountEl.textContent = `已刊 ${ISSUES.length} 期`;
-  }
   if (issueA11yBtn && ISSUES[0]) {
     issueA11yBtn.setAttribute('aria-label', `查看第 1 期：${ISSUES[0].theme}（${ISSUES[0].posterTitle}）`);
   }
@@ -4259,47 +4443,50 @@ function initGallery() {
     return window.matchMedia('(pointer: coarse)').matches || lastViewport.w < 768;
   }
 
-  function updateHudControls() {
-    const atStart = targetT <= 0.001;
-    const atEnd = targetT >= MAX_STOP - 0.001;
-
-    if (prevBtn) {
-      prevBtn.disabled = atStart;
-      prevBtn.setAttribute('aria-disabled', String(atStart));
-    }
-    if (nextBtn) {
-      nextBtn.disabled = atEnd;
-      nextBtn.setAttribute('aria-disabled', String(atEnd));
-    }
-
-    if (hudHintEl) {
-      if (atEnd) {
-        hudHintEl.textContent = '已到展廊尽头 · 返回已刊作品';
-        hudHintEl.classList.add('is-end');
-      } else {
-        hudHintEl.classList.remove('is-end');
-        hudHintEl.textContent = isTouchLikeViewport()
-          ? '滑动漫游 · 轻触海报查看'
-          : '拖动或滚轮漫游 · 点击海报查看';
-      }
-    }
+  // 展廊停驻时让作品占满视野。触屏设备保留可见入口。
+  const canHideHud = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)');
+  let quietTimer;
+  function wakeHud() {
+    stageEl.classList.remove('is-quiet');
+    clearTimeout(quietTimer);
+    if (!canHideHud.matches || isViewerActive()) return;
+    quietTimer = setTimeout(() => {
+      if (stageEl.querySelector('.hud-brand:hover, .light-mode:hover, :focus-visible')) return;
+      hudHintEl.classList.add('is-read');
+      stageEl.classList.add('is-quiet');
+    }, 5600);
+  }
+  function beginRoam() {
+    hudHintEl.classList.add('is-read');
+    wakeHud();
+  }
+  for (const event of ['pointermove', 'pointerdown', 'focusin', 'focusout']) {
+    stageEl.addEventListener(event, wakeHud, { passive: true });
+  }
+  canHideHud.addEventListener('change', wakeHud);
+  let showHint = initialT === 0 && !urlParams.has('issue');
+  try { showHint &&= !sessionStorage.getItem('galleryHintSeen'); } catch {}
+  if (showHint) {
+    hudHintEl.hidden = false;
+    try { sessionStorage.setItem('galleryHintSeen', '1'); } catch {}
+    setTimeout(() => hudHintEl.classList.add('is-read'), 3600);
   }
 
   function setTravelTarget(value, immediate = false) {
+    if (value !== targetT) beginRoam();
     targetT = clamp(value, 0, MAX_STOP);
     if (immediate) {
       cancelNavAnim();
       currentT = targetT;
     }
-    updateHudControls();
     needsRender = true;
   }
 
   function goToStop(stopIdx) {
     if (isViewerActive()) return;
+    beginRoam();
     const clamped = clamp(stopIdx, 0, MAX_STOP);
     targetT = clamped;
-    updateHudControls();
 
     if (prefersReducedMotion || Math.abs(clamped - currentT) < 0.001) {
       cancelNavAnim();
@@ -4410,6 +4597,7 @@ function initGallery() {
     }
     stageEl.classList.remove('is-viewer-transition');
     stageEl.inert = false;
+    wakeHud();
     renderer.domElement.style.cursor = 'grab';
     updateCameraFromCurrentT();
 
@@ -4475,6 +4663,7 @@ function initGallery() {
       }
     } catch (_) {}
 
+    hudHintEl.classList.add('is-read');
     stageEl.inert = true;
     stageEl.classList.add('is-viewer-transition');
 
@@ -4974,7 +5163,6 @@ function initGallery() {
 
     if (wasDrag) {
       currentT = targetT;
-      updateHudControls();
       renderer.domElement.style.cursor = 'grab';
       persistGalleryState(false);
       needsRender = true;
@@ -5010,8 +5198,6 @@ function initGallery() {
     }
   });
 
-  prevBtn?.addEventListener('click', () => stepToStop(-1));
-  nextBtn?.addEventListener('click', () => stepToStop(1));
   issueA11yBtn?.addEventListener('click', () => openViewer(0, issueA11yBtn));
 
   window.addEventListener('keydown', (e) => {
@@ -5030,6 +5216,7 @@ function initGallery() {
       return;
     }
 
+    wakeHud();
     if (e.key === 'ArrowRight') {
       e.preventDefault();
       stepToStop(1);
@@ -5098,7 +5285,6 @@ function initGallery() {
       updateCameraFromCurrentT();
     }
 
-    updateHudControls();
     needsRender = true;
   }
 
@@ -5133,9 +5319,11 @@ function initGallery() {
   let glassReflInitialized = false;
   let settleTimerId = 0;
   let pipelineWarmedUp = false;
+  let lightTween;
 
   function isCurrentlyMoving() {
     return (
+      Boolean(lightTween) ||
       dragState.isDrag ||
       Boolean(navAnim) ||
       Math.abs(targetT - currentT) > 0.0015 ||
@@ -5228,21 +5416,18 @@ function initGallery() {
     if (pipelineWarmedUp) return;
     pipelineWarmedUp = true;
     requestAnimationFrame(revealScene);
-    // 提前把所有贴图推送到 GPU 并预热完整主通路与运动态通路（含裁切面着色器变体），消除首次滑动/点击掉帧
+    // Upload the final textures and render the reflection passes before fading the still.
     const allTex = [
       ...Object.values(textures.wall),
       ...Object.values(textures.floor),
       ...Object.values(textures.ceiling),
       ...Object.values(textures.frame),
-      ...Object.values(textures.linen),
       ...Object.values(textures.paper),
       ...Object.values(textures.baked),
     ];
     for (const t of allTex) {
       if (t && t.image) renderer.initTexture(t);
     }
-    renderer.compile(scene, camera);
-    post.renderMainWithPost(scene, camera, 0, true);
     renderAll(true);
   }
 
@@ -5378,12 +5563,37 @@ function initGallery() {
       }
     });
 
-    renderAll();
+    // While the matched still covers the room, only keep camera and hit targets current.
+    if (revealed || pipelineWarmedUp) renderAll();
   }
+
+  const lightButton = document.getElementById('lightMode');
+
+  function setLight(target, animate) {
+    const start = daylight.value;
+    lightTween = { start, target, time: performance.now(), duration: animate ? 1300 * Math.abs(target - start) : 0 };
+    if (!animate) updateLight(performance.now());
+  }
+  function updateLight(now) {
+    const {start, target, time, duration} = lightTween;
+    const t = duration && !prefersReducedMotion ? clamp((now - time) / duration, 0, 1) : 1;
+    const value = lerp(start, target, easeInOutCubic(t));
+    daylight.value = value;
+    hemiLight.intensity = lerp(0.58, 3.4, value);
+    scene.fog.color.setRGB(0.0027 + value * 0.44, 0.003 + value * 0.47, 0.004 + value * 0.51);
+    needsRender = true;
+    if (t >= 1) lightTween = null;
+  }
+  const requestedLight = () => lightButton.getAttribute('aria-pressed') === 'true' ? 1 : 0;
+  setLight(requestedLight(), false);
+  lightButton.addEventListener('click', () => {
+    setLight(requestedLight(), !prefersReducedMotion);
+  });
 
   function tick(now) {
     requestAnimationFrame(tick);
     if (issueViewState === 'OPEN') return;
+    if (lightTween) updateLight(now);
     if (needsRender || viewerState === VIEWER_STATE.OPENING || viewerState === VIEWER_STATE.CLOSING) {
       needsRender = false;
       updateScene(now);
@@ -5470,7 +5680,6 @@ function initGallery() {
         cancelNavAnim();
         targetT = clamp(idx, 0, MAX_STOP);
         currentT = targetT;
-        updateHudControls();
         updateScene(performance.now());
       },
       openViewer: () => openViewer(0, issueA11yBtn),
@@ -5527,8 +5736,11 @@ function initGallery() {
   };
 
   renderer.domElement.style.cursor = 'grab';
-  updateHudControls();
+  wakeHud();
   updateScene(performance.now());
+  // Submit room shaders while textures are in flight. An early interaction still renders immediately.
+  scene.updateMatrixWorld(true);
+  renderer.compileAsync(scene, camera);
   scheduleWarmUpIfReady();
 
   canvasWrap.onclick = null;

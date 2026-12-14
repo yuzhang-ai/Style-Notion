@@ -3,73 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>审美每日积累</title>
-  <meta name="description" content="审美每日积累：暖黑暗厅弧形展廊，当前已刊第 1 期「几何构成 / 包豪斯」KONSTRUKTION。">
+  <title>审美笔记 · Style Notion</title>
+  <meta name="description" content="审美笔记：昼夜光影弧形展廊，当前已刊第 1 期「几何构成 / 包豪斯」KONSTRUKTION。">
   <meta name="theme-color" content="#090807">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23090807'/%3E%3Cpath d='M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3' fill='none' stroke='%23FBF5EA' stroke-width='1.5' stroke-linecap='square'/%3E%3Crect x='8.2' y='8.2' width='3.6' height='3.6' fill='%23DDA468'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="tunnel.css?v=3">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%23090807'/%3E%3Cpath d='M3 18V9a7 7 0 0 1 14 0v9H3Zm4 0v-8a3.5 3.5 0 0 1 7 0v8' fill='none' stroke='%23FBF5EA' stroke-width='1.25'/%3E%3Ccircle cx='10.5' cy='12' r='1.4' fill='%23DDA468'/%3E%3C/svg%3E">
+  <template id="firstView">
+      <picture class="gallery-still" aria-hidden="true">
+        <source media="(max-aspect-ratio: 849/1000)" srcset="assets/view-tall.webp?v=6">
+        <source media="(max-aspect-ratio: 5/4)" srcset="assets/view-square.webp?v=6">
+        <img id="still" elementtiming="corridor" fetchpriority="high" src="assets/view-wide.webp?v=6" draggable="false" alt="">
+      </picture>
+  </template>
+  <script>
+    // Start exactly one preview before stylesheets block the body bootstrap.
+    (() => {
+      const view = document.getElementById('firstView').content;
+      let day = false;
+      try { day = localStorage.getItem('galleryLight') === 'day'; } catch {}
+      document.documentElement.dataset.light = day ? 'day' : 'night';
+      const preload = document.createElement('link');
+      preload.rel = 'preload';
+      preload.as = 'image';
+      preload.fetchPriority = 'high';
+      for (const el of view.querySelectorAll('source, img')) {
+        const attr = el.tagName === 'IMG' ? 'src' : 'srcset';
+        if (day) el.setAttribute(attr, el.getAttribute(attr).replace('view-', 'view-day-'));
+        if (!preload.hasAttribute('href') && (!el.media || matchMedia(el.media).matches)) {
+          preload.href = el.getAttribute(attr);
+        }
+      }
+      document.head.append(preload);
+    })();
+  </script>
+  <link rel="stylesheet" href="tunnel.css?v=7">
   <link rel="stylesheet" href="issues/issue-01-bauhaus.css?v=3">
   <link rel="modulepreload" href="vendor/three.module.min.js">
-  <link rel="modulepreload" href="tunnel.js?v=3">
+  <link rel="modulepreload" href="tunnel.js?v=7">
 </head>
 <body>
-  <!-- 全屏 3D 弧形暗厅展廊 -->
-  <main id="galleryStage" class="gallery-stage" aria-label="审美每日积累 3D 展廊">
-    <div id="canvasWrap" class="canvas-wrap">
-      <picture class="gallery-still" aria-hidden="true">
-        <source media="(max-aspect-ratio: 7/10)" srcset="assets/view-tall.jpg">
-        <source media="(max-aspect-ratio: 5/4)" srcset="assets/view-square.jpg">
-        <img id="still" elementtiming="corridor" fetchpriority="high" src="assets/view-wide.jpg" draggable="false" alt="">
-      </picture>
-    </div>
-    <script>
-      // Keep the first tap on the poster while the module and renderer start.
-      document.getElementById('canvasWrap').onclick = function (event) {
-        this.pendingTap = [event.clientX, event.clientY];
-      };
-    </script>
-
+  <!-- 全屏 3D 弧形展廊 -->
+  <main id="galleryStage" class="gallery-stage" aria-label="审美笔记 3D 展廊">
+    <div id="canvasWrap" class="canvas-wrap"></div>
     <!-- 顶部浮层导航（无实色黑栏） -->
     <header class="hud-top">
-      <div class="hud-top-left">
-        <a id="brandHome" class="hud-brand" href="#top" aria-label="审美每日积累，返回展廊入口">
-          <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square">
-            <path d="M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3"/>
-            <rect x="8.5" y="8.5" width="3" height="3" fill="#DDA468" stroke="none"/>
-          </svg>
-          <span>审美每日积累</span>
-        </a>
-        <span id="publishedCount" class="hud-count">已刊 1 期</span>
-      </div>
+      <a id="brandHome" class="hud-brand" href="#top" aria-label="审美笔记，返回展廊入口">
+        <svg class="brand-mark" viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+          <path d="M3 37V17a15 15 0 0 1 30 0v20H3Zm6 0V18a10 10 0 0 1 20 0v19m-14 0V20a5 5 0 0 1 10 0v17"/>
+          <circle cx="20" cy="25" r="2.6" fill="var(--brass)" stroke="none"/>
+        </svg>
+        <span>审美笔记<small lang="en">Style Notion</small></span>
+      </a>
+      <button id="lightMode" class="light-mode" type="button" aria-pressed="false" aria-label="日间采光" title="切换到日间">
+        <svg viewBox="-36 -36 72 72" aria-hidden="true" fill="none" stroke="currentColor">
+          <defs>
+            <radialGradient id="gilt" cx=".3" cy=".24" r=".78">
+              <stop stop-color="#fff9df"/><stop offset=".55" stop-color="#ebc080"/><stop offset="1" stop-color="#96602e"/>
+            </radialGradient>
+            <mask id="eclipse" maskUnits="userSpaceOnUse" x="-16" y="-16" width="32" height="32">
+              <circle r="12" fill="white" stroke="none"/>
+              <circle class="shadow" cx="5" cy="-5" r="10.5" fill="black" stroke="none"/>
+            </mask>
+          </defs>
+          <circle r="29" stroke-width=".85" opacity=".75"/>
+          <circle r="26.5" pathLength="120" stroke-width="2" stroke-dasharray=".48 4.52" opacity=".85"/>
+          <path d="M0-31v6M0 25v6M-31 0h6M25 0h6" stroke-width="1.4"/>
+          <g class="orbit">
+            <path d="M-35 0a35 15 0 1 1 70 0 35 15 0 1 1-70 0" stroke="var(--brass)" stroke-width="1.15"/>
+            <circle cx="34" cy="-3.6" r="3.7" fill="url(#gilt)" stroke="#654831" stroke-width=".7"/>
+            <circle cx="-32" cy="6" r="1.8" fill="currentColor" stroke="none"/>
+          </g>
+          <circle r="10.5" fill="currentColor" stroke="none" mask="url(#eclipse)"/>
+          <circle class="rays" r="14" pathLength="96" stroke-width="5" stroke-dasharray="1.6 6.4"/>
+          <path class="star" d="M6 -10Q6 -6 10 -6Q6 -6 6 -2Q6 -6 2 -6Q6 -6 6 -10Z" fill="var(--brass)" stroke="var(--brass)"/>
+        </svg>
+      </button>
     </header>
+
+    <script>
+      // Choose one still before the renderer starts. Keep early clicks on the poster and light switch.
+      (() => {
+        const wrap = document.getElementById('canvasWrap');
+        const mode = document.getElementById('lightMode');
+        let day = document.documentElement.dataset.light === 'day';
+        mode.setAttribute('aria-pressed', String(day));
+        mode.title = day ? '切换到夜间' : '切换到日间';
+        wrap.appendChild(document.getElementById('firstView').content);
+        mode.addEventListener('click', () => {
+          day = !day;
+          document.documentElement.dataset.light = day ? 'day' : 'night';
+          mode.setAttribute('aria-pressed', String(day));
+          mode.title = day ? '切换到夜间' : '切换到日间';
+          try { localStorage.setItem('galleryLight', day ? 'day' : 'night'); } catch {}
+        });
+        wrap.onclick = event => { wrap.pendingTap = [event.clientX, event.clientY]; };
+      })();
+    </script>
 
     <!-- 键盘聚焦打开已刊作品入口 -->
     <button id="issueA11yBtn" class="a11y-issue-trigger" type="button">
       查看第 1 期：几何构成 / 包豪斯（KONSTRUKTION）
     </button>
 
-    <!-- 底部居中漫游控制 -->
-    <nav class="hud-bottom" aria-label="展廊漫游控制">
-      <div class="hud-controls">
-        <button id="btnPrev" class="nav-circle" type="button" aria-label="返回上一个展位" disabled>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10.5 3.5L6 8l4.5 4.5"/>
-          </svg>
-        </button>
-        <p id="hudHint" class="hud-hint">拖动或滚轮漫游 · 点击海报查看</p>
-        <button id="btnNext" class="nav-circle" type="button" aria-label="前往下一个展位">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5.5 3.5L10 8l-4.5 4.5"/>
-          </svg>
-        </button>
-      </div>
-    </nav>
+    <p id="hudHint" class="hud-hint" hidden>
+      <span class="desktop-hint">拖动或滚轮漫游 · 点击海报查看</span>
+      <span class="touch-hint">滑动漫游 · 轻触海报查看</span>
+    </p>
   </main>
 
   <!-- 实景展位凝视信息层（完全透明，展台与海报留在墙面，仅在视角转正后轻柔浮现顶栏与底栏展签/入口） -->
   <section id="artworkViewer" class="artwork-viewer" role="dialog" aria-modal="true" aria-labelledby="viewerTitle" hidden>
     <header class="viewer-topbar">
-      <span class="viewer-brand">审美每日积累</span>
+      <span class="viewer-brand">审美笔记</span>
       <span id="viewerIndex" class="viewer-index">01 / 01</span>
       <button id="viewerClose" class="viewer-close" type="button" aria-label="返回走廊视角">
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
@@ -104,11 +148,11 @@
   <div id="fallbackView" class="fallback-view" hidden>
     <header class="fallback-bar">
       <span class="hud-brand">
-        <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square">
-          <path d="M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3"/>
-          <rect x="8.5" y="8.5" width="3" height="3" fill="#DDA468" stroke="none"/>
+        <svg class="brand-mark" viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+          <path d="M3 37V17a15 15 0 0 1 30 0v20H3Zm6 0V18a10 10 0 0 1 20 0v19m-14 0V20a5 5 0 0 1 10 0v17"/>
+          <circle cx="20" cy="25" r="2.6" fill="var(--brass)" stroke="none"/>
         </svg>
-        <span>审美每日积累</span>
+        <span>审美笔记<small lang="en">Style Notion</small></span>
       </span>
     </header>
 
@@ -158,7 +202,6 @@
   <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_albedo.jpg">
   <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_normal.jpg">
   <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/frame_roughness.jpg">
-  <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/linen_normal.jpg">
   <link rel="preload" as="image" fetchpriority="low" crossorigin="anonymous" href="assets/textures/paper_normal.jpg">
 
   <!-- 禁用脚本时的纯 HTML 真实内容入口 -->
@@ -170,6 +213,6 @@
     </style>
   </noscript>
 
-  <script type="module" src="tunnel.js?v=3"></script>
+  <script type="module" src="tunnel.js?v=7"></script>
 </body>
 </html>
