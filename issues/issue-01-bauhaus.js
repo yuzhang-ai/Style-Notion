@@ -1,73 +1,46 @@
-import { camera, pieces, pos } from './atlas.js?v=3';
-import { works, chapters, historyStops } from './collection.js';
-import { art, cover, composition, templates, palettes } from './prints.js?v=3';
+import { icon, link } from './controls.js';
+import { referencesPanel } from './references.js';
+import { workshop, updateMotion } from './workshop.js';
+import { journal, bindJournal, photos } from './journal.js?v=5';
+import { camera, pieces, pos } from './atlas.js?v=5';
+import { works, chapters } from './collection.js?v=5';
+import { art, cover, composition, templates } from './prints.js?v=5';
 
 const num = (n) => String(n).padStart(2, '0');
-const arrow = (back = false) =>
-  `<svg aria-hidden="true" width="32" height="22" viewBox="0 0 32 22" style="transform:rotate(${back ? 180 : 0}deg)"><path fill="none" stroke="currentColor" stroke-width="2" d="M1 11H30M20 1L30 11L20 21"/></svg>`;
-const link = (url, label) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
+const arrow = back => icon(back ? 'back' : 'next');
 
 const steps = ['原始内容', '划分网格', '拉开字级', '拼合形状', '分配颜色', '加入运动'];
 const instructions = [
   '只留下演出信息和一个圆。标题和时间差不多大，眼睛得逐行读。',
-  '让标题和按钮共用一条左边线。从左到右量一量，竖线把画面分成 55% 的文字区和 45% 的图像区。',
+  '让标题和演出信息共用一条左边线。从左到右量一量，竖线把画面分成 55% 的文字区和 45% 的图像区。',
   '把演出名放大加粗，日期退到一旁。把屏幕拿远，最先读到的是什么？',
   '用一张圆唱片跨过两个矩形。直线在圆的两端露出来，唱片显得更完整。',
   '让红和蓝占据两块大面积，黄色只标在唱片上。有限的亮色也能指路。',
-  '页面只转动唱片。购票入口留在原地，鼠标不需要追着按钮跑。',
+  '唱片转了，标题与演出时间却留在原地。余光能捕捉到动静，眼睛也还能安稳地读字。',
 ];
-const timeline = 'https://www.bauhaus.de/en/discover/article/14-years-of-bauhaus/';
-const notes = `<h2>展签与出处</h2><p>本期沿着几何构成这条线看包豪斯。部分作品由作者明确致敬，另一些只在形式上相遇。展签里的「形式对读」不代表师承关系。每件展品都能单独查看原作或项目。</p>
-<h3>学校与课程</h3>${link(timeline, '包豪斯档案馆 · 校史')}${link('https://www.bauhaus.de/en/discover/article/preliminary-course-workshops-and-bauhaus-diploma/', '材料与预备课')}${link('https://bauhaus-dessau.de/en/institution/chronology/', '德绍包豪斯基金会')}${link('https://id.iit.edu/new-bauhaus/', '芝加哥设计学院')}
-<h3>继续逛</h3>${link('https://moonvy.com/blog/resources/', 'Moonvy 周刊资源库')}${link('https://www.canadiantypography.ca/', '加拿大印刷档案馆')}${link('https://xhu96.github.io/bauhaus-ui-library/storybook/', 'Bauhaus UI · 组件库')}${link('https://www.esned.art/bauhaus-stories', 'Bauhaus Stories · 线上杂志')}
-<h3>图像与许可</h3><p>展墙按版面裁切，点开可看完整构图。器物照片由 Sailko 拍摄，茶具采用 ${link('https://creativecommons.org/licenses/by/3.0/', 'CC BY 3.0')}，台灯采用 ${link('https://creativecommons.org/licenses/by-sa/3.0/', 'CC BY-SA 3.0')}，对应裁切沿用原许可。其余历史图像的馆藏与署名见各件展签。本站构图示意与工坊习作均为本期创作，示意图不作原片使用。</p>${[
-  ['mg', 'KONSTRUKTION · MIT'],
-  ['volks', 'Volks-Typo · MIT'],
-  ['boguz', 'Luis Pato · MIT'],
-  ['pattern', 'Robson · GPL 3.0'],
-  ['OFL', 'Jost · SIL OFL'],
-]
-  .map(([f, t]) => link('assets/folio/' + f + '.txt', t))
-  .join('')}`;
 const poster = (i) => {
   const w = works[i];
-  return `<button class="print ${i === 21 ? 'fn-poster' : ''}" data-art="${i}" style="${pos(pieces[i])}" aria-label="${w.title}">${art(w)}
- <span>${num(i + 1)}　${w.title} ↗</span></button>`;
+  return `<button class="print" data-art="${i}" style="${pos(pieces[i])}" aria-label="${w.title}">${art(w)}
+ <span>${num(i + 1)}　${w.title}</span></button>`;
 };
 const options = (list, key) => list.map((t, i) => `<button data-${key}="${i}">${t}</button>`).join('');
-function historyStrip() {
-  const captions = [
-    '工坊作例 · 灯具，1923–24',
-    '展览海报，1923',
-    '钢管椅，1925（示意图）',
-    '校刊，1931 年 7 月',
-    '感光作品，1926',
-  ];
-  return historyStops
-    .map(
-      ([date, city, heading, n, body], i) => `<section class="moment">
- <button data-art="${n}">${art(works[n])}<span>${captions[i]} ↗</span></button>
- <div><strong>${date}</strong>　${city}<h3>${heading}</h3><p>${body}</p>
- ${link(i === 4 ? 'https://id.iit.edu/new-bauhaus/' : i === 0 ? 'https://www.bauhaus.de/en/discover/article/preliminary-course-workshops-and-bauhaus-diploma/' : timeline, '读校史')}</div></section>`,
-    )
-    .join('');
-}
 function markup() {
-  return `<div class="bh" tabindex="-1">
+  return `<div class="bh touring" tabindex="-1">
  <header><button data-back>${arrow(true)} 展廊</button>
- <button class="fn-logo" data-home aria-label="回到展墙中心"><i></i><i></i><i></i><b>Style Notion</b></button>
- <nav><button data-tool="index">作品索引</button><button data-tool="history">校史</button><button data-tool="lab">拆解</button><button data-tool="work">工坊</button><button data-tool="notes" aria-label="展签与出处">ⓘ</button></nav></header>
+ <button class="fn-logo" data-go="0" aria-label="审美笔记，回到本期封面"><i></i><i></i><i></i><b>审美笔记</b></button>
+ <nav><button data-resume>${icon("back")}返回导读</button><button data-wall>自由展墙</button><button data-tool="index">作品索引</button><button data-tool="work">构成工坊</button><button data-tool="notes" aria-label="展签与出处" title="展签与出处">${icon("book")}</button></nav></header>
+ ${journal()}
  <main class="atlas" aria-label="包豪斯展墙，拖动平移，滚轮缩放" tabindex="0">
  <div class="sheet">
  <div class="stamp"><div><b>包豪斯</b>　 1919 — 1933 <em>NO. 01　/　当几何开始工作</em></div>
  <h1>bauhaus</h1></div>
  ${cover()}
- <button class="ribbon" data-tool="history"><span>1919</span> 魏玛　━━　德绍　━━　柏林　━━　芝加哥 ↗</button>
+ <button class="ribbon" data-go="1"><span>1919</span> 魏玛　━━　德绍　━━　柏林　━━　芝加哥</button>
  <button class="zone zone-0" data-zone="0">Digital<span>从屏幕出发</span></button>
  <button class="zone zone-1" data-zone="1">Objekte<span>在手边</span></button>
- <button class="zone zone-2" data-zone="2">Papier<span>纸上的实验</span></button>
+ <button class="zone zone-2" data-zone="2">Grafik<span>图形与印刷</span></button>
  <button class="zone zone-3" data-zone="3">Film<span>让画面动起来</span></button>
- <button class="work-tag" data-tool="work">构成工坊 ${arrow()}</button>
+ <button class="work-tag" data-tool="work">构成工坊 ${icon("work")}</button>
  <div class="yellowcorner"></div><div class="bars"></div>
  ${works.map((w, i) => poster(i)).join('')}
  </div>
@@ -80,44 +53,27 @@ function markup() {
  <aside class="legend" aria-label="作品展签" inert><button data-close aria-label="关闭展签">×</button><div class="fn-content"></div></aside>
  <dialog><button data-close aria-label="关闭">×</button>
  <div class="roll">
- <article class="fn-notes" id="notes">${notes}</article>
- <article id="history"><small>WEIMAR — CHICAGO</small><h2>学校的十四年与后来</h2>${historyStrip()}</article>
+ <article class="fn-notes" id="notes">${referencesPanel(photos)}</article>
+ <section id="plate">
+   <div class="plate-viewport" tabindex="0" aria-label="放大后可以滚动查看细节"><button data-detail aria-label="切换图片大小"><img alt=""></button></div>
+   <div class="plate-info"><p></p><button data-detail>放大 ＋</button></div>
+ </section>
  <article id="index"><h2>作品索引</h2>${chapters
    .map(
      (t, j) =>
-       `<button data-zone="${j}">${t} ↗</button><div class="strip">${works
+       `<button data-zone="${j}">${t} ${icon("wall")}</button><div class="strip">${works
          .slice(j * 6, j * 6 + 6)
-         .map((w, i) => `<button data-art="${j * 6 + i}">${art(w)}<span>${w.title}</span></button>`)
+         .map((w, i) => `<button aria-label="${w.title}" data-art="${j * 6 + i}">${art(w)}<span>${w.title}</span></button>`)
          .join('')}</div>`,
    )
    .join('')}</article>
  <section class="fn-lab" id="lab">
 
  <div class="fn-paper"><div class="fn-compare"><div class="fn-base"></div><div class="fn-after"></div><i></i><input type="range" aria-label="左右拖动对比原稿与改稿" min="0" max="100" value="73"></div>
- <div class="fn-hint"><span>← 改稿</span>拖动分界线<span>原稿 →</span></div></div>
- <div class="fn-controls"><small>01 — 05　 /　 COMPOSITION</small><h2>把一场演出<br>排进屏幕</h2><div class="fn-tabs">${options(steps.slice(1), 'step')}</div><p></p><button data-tool="work">带到工坊 ${arrow()}</button></div>
+ <div class="fn-hint"><span>改稿</span>拖动分界线<span>原稿</span></div></div>
+ <div class="fn-controls"><small>01 — 05　 /　 COMPOSITION</small><h2>把一场演出<br>排进屏幕</h2><div class="fn-tabs">${options(steps.slice(1), 'step')}</div><p></p><button data-tool="work">带到工坊 ${icon("work")}</button></div>
  </section>
- <section class="fn-work" id="work">
- <div class="fn-paper"><div class="fn-output"></div><div class="fn-hint"><span>16 : 9　 /　 1200 × 675</span><button data-grid>显示网格</button></div></div>
- <div class="fn-controls"><h2>构成工坊</h2><div class="fn-tabs">${options(
-   templates.map((t) => t[0]),
-   'template',
- )}</div>
- <label>标题<input type="text" maxlength="16" value="Frequenz" autocomplete="off"></label>
- <label>图文分界 <output>55%</output><input type="range" min="38" max="65" value="55"></label>
- <div class="fn-colors">${options(
-   palettes.map(
-     (p, i) =>
-       `<span class="fn-sr">${['原色', '陶土', '荧光', '黑白'][i]}</span>` +
-       p
-         .slice(0, 3)
-         .map((c) => `<i style="background:${c}"></i>`)
-         .join(''),
-   ),
-   'palette',
- )}</div>
- <div class="fn-save"><button data-png>导出 PNG ↓</button><button data-svg>SVG ↓</button><button data-code>复制代码</button></div><span role="status"></span></div>
- </section>
+ ${workshop()}
 </div></dialog>
 </div>`;
 }
@@ -147,14 +103,42 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
       );
   };
   let current = -1,
-    step = 4,
+    step = 0,
     template = 0,
     palette = 0,
-    grid = false;
+    grid = false,
+    paused = less();
+  const titles = templates.map(t => t[1]);
   const stage = $('.atlas'),
     legend = $('.legend'),
     frame = $('.fn-frame');
   const cam = camera(root, less, move, close);
+  const reading = bindJournal(root, enterWall);
+  let transition;
+  function enterWall(fromScroll = false) {
+    if (transition || !root.classList.contains('touring') || modal.open || container.hidden) return;
+    if (fromScroll) cam.reset(true);
+    if (less()) {
+      showGuide(false);
+      return;
+    }
+    transition = flipWall(root, () => showGuide(false), () => { transition = null; });
+  }
+  function showGuide(active) {
+    if (modal.open || current >= 0) close();
+    togglePure(false);
+    root.classList.toggle('touring', active);
+    stage.inert = active;
+    $('.bj').inert = !active;
+    if (active) {
+      transition?.cancel();
+      reading.focus();
+    }
+    else {
+      root.classList.remove('exploring');
+      stage.focus({ preventScroll: true });
+    }
+  }
   function togglePure(active) {
     root.classList.toggle('pure', active);
     $('[data-pure]').setAttribute('aria-label', active ? '退出纯看' : '纯看作品');
@@ -162,7 +146,13 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
   function move(d) {
     if (current >= 0) view((current + d + works.length) % works.length);
   }
+  function selectSources(index) {
+    press('source', index);
+    all('[data-list]').forEach((el, i) => { el.hidden = i !== index; });
+    $('.roll').scrollTop = 0;
+  }
   function tool(name) {
+    if (name === 'notes') selectSources(0);
     if (current >= 0) close();
     for (const el of all('.roll > *')) el.hidden = el.id !== name;
     modal.dataset.toolName = name;
@@ -218,6 +208,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
   }
   new ResizeObserver(scalePreview).observe(frame);
   function view(i) {
+    if (root.classList.contains('touring')) showGuide(false);
     if (modal.open) modal.close();
     togglePure(false);
     const w = works[i];
@@ -228,7 +219,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     frame.replaceChildren();
     content.innerHTML = `<article>
       <small>${num(i + 1)} / 24　 ·　 ${w.tag}</small><h2>${w.title}</h2><b>${w.by}</b><p>${w.text}</p><p>${w.tryIt}</p>
-      <div class="fn-links">${w.frame ? '<button data-live>现场浏览 ↗</button>' : ''}${w.link ? link(w.frame || w.link, '查看原作') : '<button data-tool="work">进入工坊 →</button>'}
+      <div class="fn-links">${w.frame ? '<button data-live>现场浏览</button>' : ''}${w.link ? link(w.frame || w.link, '查看原作') : '<button data-tool="work">进入工坊</button>'}
       ${w.frame ? link(w.link, '项目资料') : ''}</div><small>${w.credit}</small>
       <div class="fn-turn"><button data-delta="-1" aria-label="上一件">${arrow(true)}</button>${dial(i)}<button data-delta="1" aria-label="下一件">${arrow()}</button></div></article>`;
     bindDial(i);
@@ -280,9 +271,14 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
   function draw() {
     press('template', template);
     press('palette', palette);
-    $('output').value = weight.value + '%';
+    const ratio = weight.value + ' : ' + (100 - weight.value);
+    $('output').value = ratio;
+    weight.setAttribute('aria-valuetext', '文字 ' + weight.value + '%，图形 ' + (100 - weight.value) + '%');
+    weight.style.setProperty('--ratio', 100 * (+weight.value - +weight.min) / (weight.max - weight.min) + '%');
+    $('.fn-output').setAttribute('aria-label', templates[template][0] + '海报，' + (title.value.trim() || templates[template][1]));
     $('.fn-output').innerHTML = make(true);
-    $('[data-grid]').textContent = grid ? '隐藏网格' : '显示网格';
+    $('[data-grid]').setAttribute('aria-pressed', grid);
+    updateMotion($('#work'), paused);
     $('[role=status]').textContent = '';
   }
   const save = (blob, ext) => {
@@ -342,7 +338,11 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
   }
 
   range.oninput = () => $('.fn-compare').style.setProperty('--split', range.value + '%');
-  weight.oninput = title.oninput = draw;
+  weight.oninput = draw;
+  title.oninput = () => {
+    titles[template] = title.value;
+    draw();
+  };
   modal.oncancel = (e) => {
     e.preventDefault();
     close();
@@ -359,12 +359,39 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
       if (standalone) location.href = './';
       else onBackToGallery?.();
     } else if ('close' in d) close();
-    else if ('tool' in d) tool(d.tool);
+    else if ('source' in d) selectSources(+d.source);
+    else if ('go' in d || 'resume' in d) {
+      showGuide(true);
+      if ('city' in d) $('.bj-dates [data-year="' + d.city + '"]').click();
+      if ('go' in d) reading.go(d.go);
+    } else if ('wall' in d) enterWall();
+    else if ('detail' in d) {
+      const pane = $('.plate-viewport');
+      const image = $('#plate img');
+      const bounds = image.getBoundingClientRect();
+      const point = e.target === image && e.detail;
+      const x = point ? (e.clientX - bounds.left) / bounds.width : .5;
+      const y = point ? (e.clientY - bounds.top) / bounds.height : .5;
+      const zoom = pane.classList.toggle('magnified');
+      $('.plate-info button').textContent = zoom ? '缩小 −' : '放大 ＋';
+      pane.scrollLeft = image.clientWidth * x - pane.clientWidth / 2;
+      pane.scrollTop = image.clientHeight * y - pane.clientHeight / 2;
+      pane.focus({preventScroll:true});
+    } else if ('enlarge' in d) {
+      $('.plate-viewport').classList.remove('magnified');
+      $('.plate-info button').textContent = '放大 ＋';
+      const img = b.querySelector('img');
+      $('#plate img').src = img.src;
+      $('#plate img').alt = img.alt;
+      $('#plate p').textContent = b.nextElementSibling.textContent;
+      tool('plate');
+    } else if ('tool' in d) tool(d.tool);
     else if ('art' in d) view(+d.art);
     else if ('delta' in d) move(+d.delta);
     else if ('step' in d) compare(+d.step);
     else if ('zone' in d) {
       close();
+      showGuide(false);
       cam.fly(+d.zone);
     } else if ('home' in d) {
       close();
@@ -384,12 +411,15 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
       $('.fn-links + small').textContent = '外部网站 · 如果未显示，请点「查看原作」';
     } else if ('template' in d) {
       template = +d.template;
-      title.value = templates[template][1];
+      title.value = titles[template];
       draw();
       animate($('.fn-output'));
     } else if ('palette' in d) {
       palette = +d.palette;
       draw();
+    } else if ('motion' in d) {
+      paused = !paused;
+      updateMotion($('#work'), paused);
     } else if ('grid' in d) {
       grid = !grid;
       draw();
@@ -399,7 +429,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!visible()) return;
+      if (!visible() || transition) return;
       if (e.key === 'Escape') {
         if (modal.open || current >= 0 || root.classList.contains('pure')) {
           e.preventDefault();
@@ -409,7 +439,7 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
         }
         return;
       }
-      if (modal.open || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (root.classList.contains('touring') || modal.open || e.ctrlKey || e.altKey || e.metaKey) return;
       if (current >= 0) {
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
           e.preventDefault();
@@ -457,10 +487,11 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
     cam.resize();
     cam.reset(true);
     togglePure(false);
-    stage.focus({ preventScroll: true });
+    showGuide(true);
+    reading.go(0, true);
   };
   draw();
-  compare(4);
+  compare(step);
   document.fonts.ready.then(draw);
   if (standalone) reset();
   return {
@@ -469,12 +500,56 @@ export function mountIssue01(container, { standalone = false, onBackToGallery = 
       close();
       togglePure(false);
       root.classList.remove('docking', 'entering');
-      await cam.reset();
+      showGuide(true);
+      reading.go(0, true);
+      cam.reset(true);
     },
-    getHeroPosterRect: () => $('.fn-poster img').getBoundingClientRect(),
+    getHeroPosterRect: () => $('.bj-print svg').getBoundingClientRect(),
     setDockingState: (flag) => root.classList.toggle('docking', flag),
     setEnteringState: (flag) => root.classList.toggle('entering', flag),
   };
+}
+
+// Cover the page before changing scenes so no half-loaded atlas peeks through.
+function flipWall(root, reveal, done) {
+  const layer = document.createElement('div');
+  layer.className = 'bh-wall-flip';
+  layer.setAttribute('aria-hidden', 'true');
+  const columns = root.clientWidth <= 760 ? 4 : 8;
+  const rows = 32 / columns;
+  layer.style.gridTemplateColumns = 'repeat(' + columns + ',1fr)';
+  layer.style.gridTemplateRows = 'repeat(' + rows + ',1fr)';
+  root.append(layer);
+  const tiles = Array.from({length:32}, (_,i) => {
+    const col = i % columns, row = Math.floor(i / columns);
+    const tile = document.createElement('div');
+    tile.innerHTML = buildBauhausTileBackSvg(col,row);
+    layer.append(tile);
+    return { tile, delay:(col + row) * 13 };
+  });
+  let stopped = false;
+  let animations = [];
+  const sweep = async (from, to) => {
+    animations = tiles.map(({tile, delay}) => tile.animate(
+      [from, to].map(angle => ({transform:`perspective(900px) rotateY(${angle}deg)`})),
+      {duration:220, delay, easing:'ease-in-out', fill:'both'}
+    ));
+    await Promise.allSettled(animations.map(animation => animation.finished));
+  };
+  const cancel = () => {
+    if (stopped) return;
+    stopped = true;
+    animations.forEach(animation => animation.cancel());
+    layer.remove();
+    done();
+  };
+  // The second sweep cannot start until the atlas is visible under the tiles.
+  sweep(-90, 0).then(() => {
+    if (stopped) return;
+    reveal();
+    return sweep(0, 90);
+  }).finally(cancel);
+  return {cancel};
 }
 
 function buildBauhausTileBackSvg(col, row) {

@@ -28,10 +28,11 @@ const archive = [
   ],
   ['assets/moholy-fotogramm-1926.jpg', 'https://commons.wikimedia.org/wiki/File:Fotogramm_MET_DP111649.jpg'],
   ['assets/poster-09-bauhaus-1280.jpg', 'https://github.com/Vincentwei1021/mg-styles-15'],
+  ['assets/breuer-wassily-b3-museum.jpg', 'https://commons.wikimedia.org/wiki/File:Marcel_breuer,_poltrona_B_3,_1925,_02.JPG'],
 ];
 
 // 原件、开源实例与编辑部绘制的读图示意分别标注。
-export const chapters = ['从屏幕出发', '在手边', '纸上的实验', '让画面动起来'];
+export const chapters = ['从屏幕出发', '在手边', '图形与印刷', '让画面动起来'];
 const open = 'https://github.com/';
 const museum = 'https://www.bauhaus.de/en/';
 const rights = [
@@ -46,6 +47,7 @@ const rights = [
   '公有领域',
   'The Met · CC0',
   'Vincentwei1021 · MIT',
+  'Sailko · CC BY 3.0',
 ];
 const item = (source, title, by, tag, text, tryIt, link, frame) => {
   const orig = Number.isInteger(source);
@@ -102,14 +104,14 @@ export const works = [
     open + 'jdrhyne/volks-typo',
   ),
   item(
-    'music',
-    '把时间铺成方格',
-    'Google Creative Lab · Melody Maker',
-    '交互 · 形式对读',
-    '横着是时间，竖着是音高。用手画一道楼梯，听见的旋律也跟着爬上去。这里的格线替音乐写下了操作说明。',
-    '在实页里把一个音向上挪，再向右挪。两个方向，各只改变一件事。',
-    open + 'googlecreativelab/chrome-music-lab/tree/master/melodymaker',
-    'https://musiclab.chromeexperiments.com/Melody-Maker/',
+    'type',
+    '字母变成入口',
+    'Bauhaus-Archiv · Berlin',
+    '机构网站 · 当代',
+    '博物馆要同时接待游客、学生和研究者。首页把参观、参与、发现和研究分开。试着带着具体问题走进去，感受动词如何引路。',
+    '假设你只有半天时间逛柏林。先找到展览地点，再试着从网站找到一件藏品。',
+    museum,
+    museum,
   ),
   item(
     'pattern.png',
@@ -172,13 +174,12 @@ export const works = [
     '把一行短标题转向，放到一组重复照片的边缘，看看它能不能替代分隔线。',
   ),
   item(
-    'chair',
+    11,
     '空气也占一席',
-    'Marcel Breuer · B3 / Wassily',
+    'Marcel Breuer · B3 / Wassily · 1925',
     '钢管椅 · 包豪斯',
     '布劳耶从自行车把手获得灵感。细钢管沿着椅子外沿折返，身体需要支撑的地方才出现宽带。留下的空隙让视线穿过椅子。',
     '给一张信息卡拆掉四周的框。试着只靠必要的几根线把它撑起来。',
-    'https://www.knoll.com/story/shop/how-the-wassily-chair-changed-it-all',
   ),
   item(
     0,
@@ -264,14 +265,14 @@ export const works = [
     '把红圆下方的黄色尖角遮住。重心稳了，还是更悬了？',
   ),
   item(
-    'type',
-    '字母变成入口',
-    'Bauhaus-Archiv · Berlin',
-    '机构网站 · 当代',
-    '博物馆要同时接待游客、学生和研究者。首页把参观、参与、发现和研究分开。试着带着具体问题走进去，感受动词如何引路。',
-    '假设你只有半天时间逛柏林。先找到展览地点，再试着从网站找到一件藏品。',
-    museum,
-    museum,
+    'music',
+    '把时间铺成方格',
+    'Google Creative Lab · Melody Maker',
+    '交互 · 形式对读',
+    '横着是时间，竖着是音高。用手画一道楼梯，听见的旋律也跟着爬上去。这里的格线替音乐写下了操作说明。',
+    '在实页里把一个音向上挪，再向右挪。两个方向，各只改变一件事。',
+    open + 'googlecreativelab/chrome-music-lab/tree/master/melodymaker',
+    'https://musiclab.chromeexperiments.com/Melody-Maker/',
   ),
   item(
     'radio',
@@ -281,41 +282,4 @@ export const works = [
     '左侧是节目单，右侧是一张正在转的唱片。日期、曲目和播放头各占一块地方。我们把这个想法做成了本期工坊的一个版式。',
     '去工坊改掉标题，试试你的内容能不能放进去。',
   ),
-];
-export const historyStops = [
-  [
-    1919,
-    '魏玛',
-    '两块玻璃，为什么不一样？',
-    9,
-    '格罗皮乌斯在魏玛创办包豪斯。早期预备课里，伊顿等老师让学生碰材料、辨颜色、观察形状。看几年后工坊做出的灯，灯罩要把光散开，灯柱却可以让光穿过去。摸清材料的性子，才知道把它用在哪里。',
-  ],
-  [
-    1923,
-    '魏玛',
-    '学校第一次向公众亮相',
-    12,
-    '学校举办大型展览。格罗皮乌斯提出让艺术与技术重新结合。施密特把一张脸拆成圆、直线和斜面，印在招徕观众的海报上。走在街上，你会先认出人脸，还是先读到校名？',
-  ],
-  [
-    1925,
-    '德绍',
-    '一根钢管能做什么？',
-    11,
-    '学校迁到工业城市德绍。灯具、家具、住宅样板都要经受生产条件的考验。布劳耶弯折钢管做椅子，第二年落成的新校舍则把工坊包进一整面玻璃里。',
-  ],
-  [
-    1933,
-    '柏林',
-    '学校关闭，作品往哪里去？',
-    15,
-    '1932 年德绍校址关闭，学校转往柏林。次年在纳粹的压力下，教师决定解散学校。书刊、课程和离开德国的师生，把各自的实验带到了别处。',
-  ],
-  [
-    1937,
-    '芝加哥',
-    '一门课越过大西洋',
-    16,
-    '莫霍利-纳吉在芝加哥创办新包豪斯。光、材料和摄影继续进入课堂。回头再看今天的界面，把一个元素换位置、换材质、换比例，这种动手比较的学习方法依然好用。',
-  ],
 ];

@@ -83,12 +83,6 @@ function diagram(name) {
         rect(0, 0, 6, 600, K) +
         '</g>'
       );
-    case 'chair':
-      return (
-        rect(0, 0, 600, 600, R) +
-        `<g stroke="${P}" fill="none" stroke-width="10" stroke-linejoin="round"><path d="M72 235L262 165L529 201V437L341 517L72 468V235L341 274L529 201M341 274V517M196 371L190 89L450 122L466 414L196 371L72 427M457 301L341 363L74 318L190 268Z"/></g>` +
-        path('M186 92L455 125L460 231L189 195ZM80 314L191 267L457 303L340 361Z', K)
-      );
     case 'hair':
       return (
         rect(0, 0, 600, 600, '#e6b583') +
@@ -138,11 +132,11 @@ export function cover() {
   <button data-art="1" aria-label="看圆弧的排列" class="arc">${svg(rect(0, 0, 300, 600, B) + repeat(3, (i) => `<path d="M0 ${i * 200}a150 194 0 0 0 300 0Z" fill="${P}"/>`), '0 0 300 600')}</button>`;
 }
 export const templates = [
-  ['音乐节', 'Frequenz', 'MUSIC FESTIVAL', '20:00  /  HALL 02', 'GET TICKETS'],
-  ['咖啡店', 'Morgen', 'COFFEE ROASTERS', '08:00  /  OPEN DAILY', 'SEE MENU'],
-  ['运动鞋', 'Tempo', 'RUNNING CLUB', 'S / S   COLLECTION', 'SHOP NOW'],
-  ['播放器', 'Orbit', 'NOW PLAYING', '02:16    /    04:32', 'PLAY MIX'],
-  ['片头', 'Offset', 'A FILM BY STUDIO 01', 'MOTION STUDIES', 'PLAY FILM'],
+  ['音乐节', 'Frequenz', 'MUSIC FESTIVAL', '20:00  /  HALL 02', 'LIVE IN BERLIN'],
+  ['咖啡店', 'Morgen', 'COFFEE ROASTERS', '08:00  /  OPEN DAILY', 'SINGLE ORIGIN'],
+  ['运动鞋', 'Tempo', 'RUNNING CLUB', 'S / S   COLLECTION', 'TRACK AND FIELD'],
+  ['播放器', 'Orbit', 'STEREO MIX', '02:16    /    04:32', 'SIDE A   /   33 RPM'],
+  ['片头', 'Offset', 'STUDIO 01', 'MOTION STUDIES', 'SHORT FILM   /   16 MM'],
 ];
 export const palettes = [
   [R, B, Y, P],
@@ -151,7 +145,7 @@ export const palettes = [
   ['#eee', '#333', '#999', '#fff'],
 ];
 export function composition(index, title, pal, weight, steps = 5, grid = false, animated = false) {
-  const [, , label, time, action] = templates[index];
+  const [, , label, time, imprint] = templates[index];
   const [red, blue, y, paper] = steps >= 4 ? palettes[pal] : ['#d0d0ce', '#777', '#ababab', '#fafafa'];
   const split = steps >= 1 ? Math.round((1200 * weight) / 100) : 600;
   const size = Math.min(
@@ -195,15 +189,14 @@ export function composition(index, title, pal, weight, steps = 5, grid = false, 
     circle(65, 51, 19, red) +
     rect(91, 32, 38, 38, K) +
     type(153, 62, 30, label) +
-    type(887, 60, 23, 'ABOUT      INFO      MENU') +
+    type(960, 60, 24, 'SERIES    /    0' + (index + 1)) +
     type(steps ? 44 : 127, 218, 27, time) +
     type(steps ? 37 : 103, 415, bold ? size : Math.min(66, size), title).replace(
       '700',
       bold ? '740' : '400',
     ) +
-    rect(steps ? 44 : 142, 509, 246, 78, K) +
-    type(steps ? 64 : 162, 559, 24, action, paper) +
-    type(steps ? 237 : 335, 561, 32, '→', paper) +
+    rect(steps ? 44 : 142, 541, 54, 7, K) +
+    type(steps ? 44 : 142, 596, 25, imprint) +
     (grid || steps === 1
       ? repeat(11, (i) => rect(41 + i * 112, 0, 2, 675, '#0a8a7877')) +
         repeat(6, (i) => rect(0, 97 + i * 104, 1200, 2, '#0a8a7877')) +

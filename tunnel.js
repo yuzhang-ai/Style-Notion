@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=3';
-import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=3';
+import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=5';
 
 /**
  * 「审美笔记」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
