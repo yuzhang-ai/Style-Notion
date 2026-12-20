@@ -1,33 +1,25 @@
 import * as THREE from './vendor/three.module.min.js';
-import { ISSUES, RESERVED_SLOTS } from './gallery-data.js?v=3';
-import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=5';
+import { ISSUES } from './gallery-data.js?v=4';
+import { stations, sections, spacing, passages, cameraFormat } from './gallery/collection.js';
+import { installWings, studySize } from './gallery/wings.js?v=2';
+import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=6';
 
-/**
- * 「审美笔记」v6 实景建筑摄影级 3D 缓弯美术馆展廊主模块
- * - 4K 离线多反弹辐射度全局光 + 像素级近接触锐影/外扩半影（随展签淡隐同步联动）
- * - 真实高动态范围（HDR）光学轨道射灯（深防眩反光杯内壁渐变 + 高动态灯芯 + 视角相关软晕与 f/8 微弱衍射星芒 + 槽内溢光）
- * - 细磨混凝土地面（分块色差/粗糙度批次差 + 宏观找平波浪畸变反射 + 微倒角切缝跨缝反射错位 + 亮灯与画作真实平面倒影）
- * - 真实 45° 拼角倒角木框（方向性木纹与拼缝微倒角高光）、4.5cm 顶框内沿定向实影、油墨/棉纸粗糙度差、NormalBlending 光追防眩博物馆玻璃反射
- * - 左墙真实策展前言版面 + 右墙博物馆双层卡纸装裱预留框（待刊空位），彻底告别“深灰空白占位盒”
- * - 实景逛展视角平滑转向交互（画框稳固留墙，相机平滑走近并转正至 0° 垂直凝视；关闭平滑转回原机位）
- * - 24mm 全画幅移轴镜头线性 HDR 后期（4x MSAA、真实高光衍射/光学晕光、AgX Punchy、微弱 24mm 桶形/色散与真实低光全画幅暗部色噪）
- */
+import { shell, galleryRadius } from './gallery/light.js';
 
+// 70 个展台共用一条弧形轨道。弧长以米计，空间坐标与离线烘焙共用半径。
 const DEG = Math.PI / 180;
 
 // 冻结的空间建筑尺度（保持缓弯构图、双墙可见与展位比例）
 const ARCH = {
-  innerRadius: 37.8,
-  outerRadius: 42.2,
+  innerRadius: galleryRadius-2.2,
+  outerRadius: galleryRadius+2.2,
   corridorWidth: 4.4,
-  centerRadius: 40.0,
+  centerRadius: galleryRadius,
   wallHeight: 5.15,
-  thetaMin: -32 * DEG,
-  thetaMax: 135 * DEG,
-  arcSegments: 384,
-  slotStartDeg: 24,
-  slotSpacing: 5.0,
-  reservedSpacing: 5.0,
+  thetaMin: -12 / galleryRadius,
+  thetaMax: 288 / galleryRadius,
+  arcSegments: 1130,
+  slotSpacing: spacing,
   frameCenterY: 2.18,
   posterWidth: 3.40,
   posterHeight: 3.40 * (9 / 16), // 1.9125，严格 16:9
@@ -53,8 +45,8 @@ const skylightGLSL = `
   uniform float uDay;
   float skylight(vec3 worldPos) {
     vec2 roof = worldPos.xz + vec2(0.53, 0.24) * (5.15 - worldPos.y);
-    float arc = atan(-roof.y, roof.x) * 40.0;
-    float edge = abs(length(roof) - 40.0);
+    float arc = atan(-roof.y, roof.x) * ${galleryRadius.toFixed(1)};
+    float edge = abs(length(roof) - ${galleryRadius.toFixed(1)});
     float gap = abs(mod(arc + 1.6, 3.2) - 1.6);
     float pen = 0.018 + max(0.0, 5.15 - worldPos.y) * 0.038;
     float light = 1.0 - smoothstep(0.72 - pen, 0.72 + pen, edge);
@@ -68,8 +60,6 @@ const VIEWER_STATE = {
   VIEWING: 'VIEWING',
   CLOSING: 'CLOSING',
 };
-
-const SESSION_STATE_KEY = 'aesthetic-daily-gallery-state-v6';
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -115,7 +105,6 @@ function computeWallRotationY(side, theta) {
  */
 function createGalleryEnvironment(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0x0b0c0e);
@@ -175,32 +164,36 @@ function createGalleryEnvironment(renderer) {
   return envRT.texture;
 }
 
-/**
- * 加载全部无缝 PBR 材质与 4K 离线烘焙辐射度全局光贴图
- */
-function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress) {
-  const tracker = { total: 0, loaded: 0, ready: false };
+// Web delivery maps and the original files share the same pixel dimensions.
+function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress, useRaytracedGlass) {
+  const tracker = { total: 0, loaded: 0, ready: false, failed: [] };
 
   function loadTex(url, { srgb = false, repeat = true, linearOnly = false } = {}) {
     tracker.total += 1;
-    const tex = textureLoader.load(
-      url,
-      () => {
-        tracker.loaded += 1;
-        if (tracker.loaded >= tracker.total) tracker.ready = true;
-        if (onProgress) onProgress();
-      },
-      undefined,
-      () => {
-        tracker.loaded += 1;
-        if (tracker.loaded >= tracker.total) tracker.ready = true;
-        if (onProgress) onProgress();
-      }
-    );
+    function done() {
+      tracker.loaded += 1;
+      tracker.ready = tracker.loaded === tracker.total && !tracker.failed.length;
+      onProgress();
+    }
+    function failure() {
+      tracker.failed.push(url);
+      done();
+    }
+    const tex = textureLoader.load(url, done, undefined, () => {
+      if (!url.endsWith('.webp')) return failure();
+      const name = url.split('/').at(-1).slice(0, -5);
+      const source = name.startsWith('gallery_') ? 'baked/' + name + '.png' : 'textures/' + name + '.jpg';
+      console.warn('Gallery map unavailable, trying source', source);
+      textureLoader.load('./assets/' + source, original => {
+        tex.image = original.image;
+        tex.needsUpdate = true;
+        done();
+      }, undefined, failure);
+    });
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.anisotropy = linearOnly ? 1 : maxAnisotropy;
+    tex.anisotropy = linearOnly ? 1 : Math.min(maxAnisotropy,4);
     tex.minFilter = linearOnly ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     if (linearOnly) tex.generateMipmaps = false;
@@ -209,19 +202,20 @@ function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress) {
 
   return {
     tracker,
+    walnut: loadTex('./assets/gallery/american_walnut_veneer_diff_1k.webp'),
     wall: {
-      albedo: loadTex('./assets/textures/wall_albedo_clean.jpg', { srgb: true }),
-      normal: loadTex('./assets/textures/wall_normal_trowel.jpg'),
-      roughness: loadTex('./assets/textures/wall_roughness.jpg'),
-      ao: loadTex('./assets/textures/wall_ao.jpg'),
-      macro: loadTex('./assets/textures/wall_macro_clean.jpg'),
+      finish: loadTex('./assets/gallery/plastered_wall_02_diff_1k.webp'),
+      albedo: loadTex('./assets/gallery/wall_albedo_clean.webp', { srgb: true }),
+      normal: loadTex('./assets/gallery/wall_normal_trowel.webp'),
+      ao: loadTex('./assets/gallery/wall_ao.webp'),
+      macro: loadTex('./assets/gallery/wall_macro_clean.webp'),
     },
     floor: {
-      albedo: loadTex('./assets/textures/floor_albedo_clean.jpg', { srgb: true }),
-      normal: loadTex('./assets/textures/floor_normal_sharp.jpg'),
-      roughness: loadTex('./assets/textures/floor_roughness_clean.jpg'),
-      ao: loadTex('./assets/textures/floor_ao.jpg'),
-      macro: loadTex('./assets/textures/floor_macro_clean.jpg'),
+      finish: loadTex('./assets/gallery/concrete_floor_02_diff_1k.webp'),
+      albedo: loadTex('./assets/gallery/floor_albedo_clean.webp', { srgb: true }),
+      normal: loadTex('./assets/gallery/floor_normal_sharp.webp'),
+      ao: loadTex('./assets/gallery/floor_ao.webp'),
+      macro: loadTex('./assets/gallery/floor_macro_clean.webp'),
     },
     ceiling: {
       albedo: loadTex('./assets/textures/ceiling_albedo_clean.jpg', { srgb: true }),
@@ -237,12 +231,15 @@ function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress) {
       normal: loadTex('./assets/textures/paper_normal.jpg'),
     },
     baked: {
-      outerDirect: loadTex('./assets/baked/outer_direct.png', { repeat: false, linearOnly: true }),
-      outerIndirect: loadTex('./assets/baked/outer_indirect.png', { repeat: false, linearOnly: true }),
-      innerDirect: loadTex('./assets/baked/inner_direct.png', { repeat: false, linearOnly: true }),
-      innerIndirect: loadTex('./assets/baked/inner_indirect.png', { repeat: false, linearOnly: true }),
-      floorDirect: loadTex('./assets/baked/floor_direct.png', { repeat: false, linearOnly: true }),
-      floorIndirect: loadTex('./assets/baked/floor_indirect.png', { repeat: false, linearOnly: true }),
+      ...(useRaytracedGlass && {
+        outerDirect: loadTex('./assets/baked/outer_direct.png', { repeat: false, linearOnly: true }),
+        outerIndirect: loadTex('./assets/baked/outer_indirect.png', { repeat: false, linearOnly: true }),
+        innerDirect: loadTex('./assets/baked/inner_direct.png', { repeat: false, linearOnly: true }),
+        innerIndirect: loadTex('./assets/baked/inner_indirect.png', { repeat: false, linearOnly: true }),
+      }),
+      floor: loadTex('./assets/gallery/gallery_floor.webp', { repeat: false }),
+      outer: loadTex('./assets/gallery/gallery_outer.webp', { repeat: false }),
+      inner: loadTex('./assets/gallery/gallery_inner.webp', { repeat: false }),
       ceilingIndirect: loadTex('./assets/baked/ceiling_indirect.png', { repeat: false, linearOnly: true }),
     },
   };
@@ -352,625 +349,6 @@ function buildCurvedRingGeometry(rInner, rOuter, y, thetaMin, thetaMax, segments
   return geom;
 }
 
-/**
- * 创建真实烘焙 GI + 手工批刀/龙骨长波起伏 + 像素级画框近接触锐影/半影的曲墙 PBR 材质
- */
-function createWallPBRMaterial({ side, radius, textures, shadowCasters }) {
-  const isOuter = side === 'outer';
-  const directMap = isOuter ? textures.baked.outerDirect : textures.baked.innerDirect;
-  const indirectMap = isOuter ? textures.baked.outerIndirect : textures.baked.innerIndirect;
-  const trackR = isOuter ? TRACK_R_OUTER : TRACK_R_INNER;
-
-  const MAX_CASTERS = 4;
-  const casterRects = [];
-  const casterMeta = [];
-  for (let i = 0; i < MAX_CASTERS; i++) {
-    const c = shadowCasters[i];
-    if (c) {
-      casterRects.push(new THREE.Vector4(c.theta, c.centerY, c.halfW, c.halfH));
-      casterMeta.push(new THREE.Vector4(c.standoff, c.dropY, c.penumbra, c.strength));
-    } else {
-      casterRects.push(new THREE.Vector4(-999, 0, 0.01, 0.01));
-      casterMeta.push(new THREE.Vector4(0.05, 0.05, 0.05, 0.0));
-    }
-  }
-
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0xffffff),
-    map: textures.wall.albedo,
-    normalMap: textures.wall.normal,
-    normalScale: new THREE.Vector2(0.64, 0.64),
-    roughnessMap: textures.wall.roughness,
-    roughness: 1.0,
-    aoMap: textures.wall.ao,
-    aoMapIntensity: 0.60,
-    metalness: 0.0,
-    envMapIntensity: 0.24,
-  });
-
-  const uniforms = {
-    uMacroMap: { value: textures.wall.macro },
-    uDirectLM: { value: directMap },
-    uIndirectLM: { value: indirectMap },
-    uWallRadius: { value: radius },
-    uOak: { value: textures.frame.albedo },
-    uTrackRadius: { value: trackR },
-    uTrackY: { value: TRACK_Y - 0.19 },
-    uWallHeight: { value: ARCH.wallHeight },
-    uThetaMin: { value: ARCH.thetaMin },
-    uThetaMax: { value: ARCH.thetaMax },
-    uDirectScale: { value: BAKED_DIRECT_SCALE },
-    uIndirectScale: { value: BAKED_INDIRECT_SCALE },
-    uDay: daylight,
-    uCasterCount: { value: Math.min(shadowCasters.length, MAX_CASTERS) },
-    uCasterRects: { value: casterRects },
-    uCasterMeta: { value: casterMeta },
-    uPlaqueShadowFade: { value: 1.0 },
-  };
-  mat.userData.uniforms = uniforms;
-
-  mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vArchWorldPos;`)
-      .replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>\nvArchWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform sampler2D uMacroMap;
-        uniform sampler2D uDirectLM;
-        uniform sampler2D uIndirectLM;
-        uniform float uWallRadius;
-        uniform sampler2D uOak;
-        uniform float uTrackRadius;
-        uniform float uTrackY;
-        uniform float uWallHeight;
-        uniform float uThetaMin;
-        uniform float uThetaMax;
-        uniform float uDirectScale;
-        uniform float uIndirectScale;
-        ${skylightGLSL}
-        uniform int uCasterCount;
-        uniform vec4 uCasterRects[${MAX_CASTERS}];
-        uniform vec4 uCasterMeta[${MAX_CASTERS}];
-        uniform float uPlaqueShadowFade;
-        varying vec3 vArchWorldPos;`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        {
-          float wTheta = atan(-vArchWorldPos.z, vArchWorldPos.x);
-          float wArc = wTheta * uWallRadius;
-          float wY = vArchWorldPos.y;
-
-          // 每 5.0m 独立建筑石膏板分幅（与 signedVJ == 0 竖缝 100% 同相位对齐：跨竖缝处天然断开纹理并呈微弱分板色差！）
-          float wPanelId = floor(wArc / 5.0);
-          float wpHashA = fract(sin(wPanelId * 127.1 + 311.7) * 43758.5453);
-          float wpHashB = fract(sin(wPanelId * 269.5 + 183.3) * 43758.5453);
-          vec2 panelUv = vMapUv + vec2(wpHashA * 0.73, wpHashB * 0.41);
-          vec2 uvRot = vec2(panelUv.x * 0.628 - panelUv.y * 0.376 + 0.43, panelUv.x * 0.376 + panelUv.y * 0.628 + 0.29);
-          vec4 basePlaster = texture2D(map, panelUv);
-          vec4 altPlaster = texture2D(map, uvRot);
-          float patchSel = texture2D(uMacroMap, vec2(wArc * 0.095 + wY * 0.045 + wpHashA * 0.6, wY * 0.14 - wArc * 0.032)).r;
-          diffuseColor.rgb = mix(basePlaster.rgb, altPlaster.rgb, smoothstep(0.38, 0.62, patchSel));
-
-          float trowelSweep = texture2D(uMacroMap, vec2(wArc * 0.13 + wY * 0.055 + wpHashA * 0.3, wY * 0.30 - wArc * 0.035)).r;
-          float largeCloud = texture2D(uMacroMap, vec2(wArc * 0.025 - 0.41, wY * 0.048 + 0.27)).r;
-
-          // 当代美术馆高级中性深石膏炭灰基调（暗部偏冷静石材灰、暖射灯下呈温润象牙灰）
-          float wLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(vec3(wLum * 0.985, wLum * 0.992, wLum * 1.022), diffuseColor.rgb, 0.22);
-          float panelTone = mix(0.975, 1.025, wpHashA);
-          diffuseColor.rgb *= panelTone * mix(0.92, 1.08, mix(trowelSweep, largeCloud, 0.50));
-
-          // 5.0m 建筑石膏暗控缝（左侧倒角面对右侧来光自然捕光，带不规则手工批灰微起伏，绝非无受光 1px 死黑线！）
-          float fwWall = max(fwidth(wArc), 0.002);
-          float vjWobble = (texture2D(uMacroMap, vec2(wY * 1.8 + wpHashB, wArc * 0.2)).r - 0.5) * 0.0026;
-          float signedVJ = (fract((wArc + 2.5) / 5.0) - 0.5) * 5.0 + vjWobble;
-          float vJoint = abs(signedVJ);
-          float vjFade = smoothstep(0.034, 0.008, fwWall);
-          float vjGroove = (1.0 - smoothstep(max(0.0020, fwWall * 0.5), max(0.0052, fwWall * 1.4), vJoint)) * vjFade;
-          // 迎光侧批灰微倒角捕光亮边（随高度呈不均质手工抹灰微起伏！）
-          float vjLipL = smoothstep(0.0030, 0.0062, -signedVJ) * (1.0 - smoothstep(0.0062, 0.015, -signedVJ)) * vjFade;
-          float vjIrreg = texture2D(uMacroMap, vec2(wY * 4.2, wPanelId * 0.7)).r;
-          diffuseColor.rgb *= (1.0 - vjGroove * 0.24) * (1.0 + vjLipL * (0.08 + 0.14 * vjIrreg));
-
-          // 靠墙脚 16cm 极微弱的自然落灰与保洁微擦痕过渡
-          float scuffNoise = texture2D(uMacroMap, vec2(wArc * 0.32, wY * 2.1)).r;
-          float bottomWear = exp(-wY * 10.5) * (0.035 + 0.045 * scuffNoise);
-
-          if (uWallRadius < 40.0) {
-            // Rift-cut timber with recessed joints at the edges of each curved panel.
-            float board = floor(wArc / 0.96);
-            float seed = fract(sin(board * 71.23) * 4375.12);
-            float groove = abs(mod(wArc + 0.48, 0.96) - 0.48);
-            float grain = texture2D(uOak, vec2(wY / 3.2 + seed, wArc * 0.93 + seed)).r;
-            float edge = (1.0 - smoothstep(0.002, 0.008 + fwWall, groove)) * min(1.0, 0.014 / fwWall);
-            float rib = 0.5 + 0.5 * cos((wArc + 0.48) * 6.283185 / 0.032);
-            float fluting = (1.0 - smoothstep(0.055, 0.058 + fwWall, groove)) * (1.0 - smoothstep(0.006, 0.022, fwWall));
-            vec3 timber = vec3(0.148, 0.102, 0.072) * mix(0.80, 1.13, seed) * (0.24 + 32.0 * grain);
-            diffuseColor.rgb = timber * (1.0 - 0.68 * edge - fluting * 0.42 * rib);
-          } else {
-            // Horizontal bedding and fine open joints in pale limestone.
-            float vein = texture2D(uMacroMap, vec2(wArc * 0.105, wY * 1.48 + trowelSweep * 0.18)).r;
-            float jointY = abs(mod(wY - 0.14, 1.38) - 0.69);
-            float jointX = abs(mod(wArc + 1.25, 2.5) - 1.25);
-            vec2 pixel = max(fwidth(vec2(wArc, wY)), vec2(0.002));
-            vec2 seam = (1.0 - smoothstep(vec2(0.0), pixel + 0.006, vec2(jointX, jointY))) * min(vec2(1.0), 0.009 / pixel);
-            diffuseColor.rgb *= vec3(1.13, 1.095, 1.025) * (0.89 + vein * 0.23) * (1.0 - max(seam.x, seam.y) * 0.41);
-          }
-
-          // Dark celadon bays mark the bend. A fine reeded surface catches the grazing light.
-          float station = mod(wTheta * 40.0 - 16.755 + 2.50, 20.0);
-          float deepBay = (uWallRadius > 40.0) ? station - 7.5 : station - 12.5;
-          float inBay = 1.0 - smoothstep(2.494, 2.506, abs(deepBay));
-          float split = abs(abs(deepBay) - 2.5);
-          float joint = (1.0 - smoothstep(0.013, 0.025 + fwWall, split)) * min(1.0, 0.04/fwWall);
-          float reed = 0.5 + 0.5 * cos(wArc * 6.283185 / 0.062);
-          vec3 glaze = vec3(0.032,0.050,0.045) * (0.73 + 0.55 * trowelSweep);
-          glaze *= 1.0 - reed * 0.32 * (1.0 - smoothstep(0.012,0.047,fwWall));
-          diffuseColor.rgb = mix(diffuseColor.rgb,glaze,inBay) * (1.0 - joint * 0.84);
-          diffuseColor.rgb *= (1.0 - bottomWear);
-        }`
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        {
-          float rwArc = atan(-vArchWorldPos.z, vArchWorldPos.x) * uWallRadius;
-          float rY = vArchWorldPos.y;
-          // 方向性威尼斯手工铁抹子斜向压光带（在强顶光掠射下显现真实各向异性抹刀丝光起伏，打破均匀死哑！）
-          float burnishA = texture2D(uMacroMap, vec2(rwArc * 0.22 + rY * 0.14, rY * 0.58 - rwArc * 0.08)).r;
-          float burnishB = texture2D(uMacroMap, vec2(rwArc * 0.08 - rY * 0.06, rY * 0.24 + rwArc * 0.05)).r;
-          float burnishPatch = smoothstep(0.48, 0.84, burnishA * 0.65 + burnishB * 0.35);
-          roughnessFactor = clamp(mix(0.80, 0.94, roughnessFactor) - burnishPatch * 0.34, 0.46, 0.95);
-        }`
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-        {
-          float lmTheta = atan(-vArchWorldPos.z, vArchWorldPos.x);
-          float lmArc = lmTheta * uWallRadius;
-          float lmY = vArchWorldPos.y;
-          vec2 lmUv = vec2(
-            clamp((lmTheta - uThetaMin) / (uThetaMax - uThetaMin), 0.001, 0.999),
-            clamp(lmY / uWallHeight, 0.002, 0.998)
-          );
-
-          vec3 bakedDir = pow(texture2D(uDirectLM, lmUv).rgb, vec3(2.2)) * uDirectScale;
-          vec3 bakedInd = pow(texture2D(uIndirectLM, lmUv).rgb, vec3(2.2)) * uIndirectScale;
-
-          // 极克制真实的弧形石膏板轻钢龙骨微折面与手工批灰平面起伏（真实建筑灰泥平面度 ~1.5°，跨竖缝同步微倾角！）
-          float lmPanelId = floor(lmArc / 5.0);
-          float panelPlaneTilt = (fract(sin(lmPanelId * 127.1 + 311.7) * 43758.5453) - 0.5) * 0.018;
-          float studWave = (cos(lmArc * (6.28318 / 1.24) + sin(lmArc * 0.41) * 1.1) + 0.35 * sin(lmArc * 1.85)) * 0.010;
-          vec2 uWaveUv = vec2(lmArc * 0.085 + lmY * 0.035, lmY * 0.16 - lmArc * 0.025);
-          float hC = texture2D(uMacroMap, uWaveUv).r;
-          float hX = texture2D(uMacroMap, uWaveUv + vec2(0.035, 0.0)).r;
-          float hY = texture2D(uMacroMap, uWaveUv + vec2(0.0, 0.035)).r;
-          float dWaveX = (hX - hC) * 0.42 + studWave + panelPlaneTilt;
-          float dWaveY = (hY - hC) * 0.26;
-
-          // 温润平滑的手工威尼斯石灰抹灰掠射微光（由精细各向异性钢抹刀纹理驱动真实微脊，彻底杜绝大尺度气泡鼓包！）
-          vec3 trackPosW = vec3(uTrackRadius * cos(lmTheta), uTrackY, -uTrackRadius * sin(lmTheta));
-          vec3 lDomW = normalize(trackPosW - vArchWorldPos);
-          vec3 lDomV = normalize((viewMatrix * vec4(lDomW, 0.0)).xyz);
-          vec3 nDiff = normal - nonPerturbedNormal;
-          vec3 wavePerturbV = normalize(nonPerturbedNormal + nDiff * 0.62 + vec3(dWaveX * 0.065, dWaveY * 0.055, 0.0));
-          float ndlBump = max(0.0, dot(wavePerturbV, lDomV));
-          float ndlGeom = max(0.20, dot(nonPerturbedNormal, lDomV));
-          float microRelief = clamp(ndlBump / ndlGeom, 0.83, 1.19);
-
-          // 严格按 8cm 口径真实 ERCO 博物馆射灯光学公式收紧画框接触影与半影（近处 4-8mm 锐影，底边 ~18-24mm 真实半影，绝无 9cm 奶油糊影！）
-          float contactShadowDir = 1.0;
-          float contactShadowInd = 1.0;
-          for (int i = 0; i < ${MAX_CASTERS}; i++) {
-            if (i >= uCasterCount) break;
-            vec4 rc = uCasterRects[i];
-            vec4 mt = uCasterMeta[i];
-            float cFade = (i == 1) ? uPlaqueShadowFade : 1.0;
-            if (cFade <= 0.001) continue;
-
-            float dArc = (lmTheta - rc.x) * uWallRadius;
-            // 严格在画框顶边以下才生成向下投射本影，绝不向上溢出包裹右上角！
-            float isBelowTop = smoothstep(rc.w - 0.004, rc.w - 0.024, lmY - rc.y);
-            // 极锐利的零距离贴墙接触暗缝（仅 4-7mm）
-            vec2 qTight = abs(vec2(dArc, lmY - (rc.y - mt.x * 0.30))) - vec2(rc.z * 0.996, rc.w * 0.996);
-            float sdfTight = length(max(qTight, 0.0)) + min(max(qTight.x, qTight.y), 0.0);
-            float tightPen = mix(0.004, mt.x * 0.18, isBelowTop);
-            float tightUmbra = smoothstep(-0.002, tightPen, sdfTight);
-
-            // 真实小口径射灯投射的清晰本影 + 克制物理半影（底部半影宽于顶侧，转角利落不糊边！）
-            vec2 qDrop = abs(vec2(dArc, lmY - (rc.y - mt.y))) - vec2(rc.z * 0.998, rc.w * 0.998);
-            float sdfDrop = length(max(qDrop, 0.0)) + min(max(qDrop.x, qDrop.y), 0.0);
-            float downMask = smoothstep(0.15, -0.55, lmY - rc.y);
-            float penWidth = mix(mt.z * 0.22, mt.z * 0.85, downMask);
-            float dropShadow = smoothstep(-0.001, penWidth, sdfDrop);
-
-            float combDir = mix(1.0 - mt.w * cFade * isBelowTop, 1.0, tightUmbra * 0.45 + dropShadow * 0.55);
-            float combInd = mix(1.0 - mt.w * 0.38 * cFade * isBelowTop, 1.0, smoothstep(-0.004, mt.x * 0.85, sdfTight));
-            contactShadowDir *= combDir;
-            contactShadowInd *= combInd;
-          }
-
-          reflectedLight.directDiffuse = vec3(0.0);
-          reflectedLight.directSpecular *= 0.14;
-          reflectedLight.indirectDiffuse = diffuseColor.rgb * (
-            bakedDir * 1.24 * microRelief * contactShadowDir +
-            bakedInd * 1.38 * contactShadowInd
-          );
-          float skyView = 0.60 + 0.44 * smoothstep(0.0, 3.2, lmY);
-          vec3 sky = vec3(2.48, 2.62, 2.64) * skyView * (0.96 + 0.04 * cos(lmArc * 1.9635));
-          vec3 sun = vec3(5.6, 4.65, 3.42) * skylight(vArchWorldPos);
-          vec3 wallLight = sky * mix(contactShadowInd, contactShadowDir, 0.35) + sun * contactShadowDir;
-          reflectedLight.indirectDiffuse *= 1.0 - uDay * 0.65;
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * wallLight * uDay * mix(1.0, microRelief, 0.45);
-          // Low grazing light above the skirting after dark.
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.29,0.17,0.072) * exp(-lmY * 4.0) * (1.0-uDay);
-
-          // 批刀压光处真实掠射高光各向异性（在陡峭顶射光下呈现真实的石灰抹刀丝光起伏！）
-          vec3 viewDirV = normalize(geometryViewDir);
-          vec3 halfV = normalize(lDomV + viewDirV);
-          float ndh = max(0.0, dot(wavePerturbV, halfV));
-          float wallSpecPow = mix(34.0, 6.0, roughnessFactor);
-          float wallSheen = pow(ndh, wallSpecPow) * pow(clamp(1.0 - roughnessFactor, 0.0, 1.0), 1.15) * 0.68 * contactShadowDir;
-          reflectedLight.indirectSpecular = reflectedLight.indirectSpecular * 0.24 + bakedDir * wallSheen;
-        }`
-      );
-  };
-
-  mat.customProgramCacheKey = () => `gallery-wall-baked-v11-${side}`;
-  return mat;
-}
-
-/**
- * 创建真实细磨浇筑混凝土地面 PBR 材质
- * - 无重复双层旋转水磨混凝土混合 + 独立分块浇筑色差/粗糙度差/高低微倾（lippage）
- * - 宏观找平波浪畸变平面反射 + 跨伸缩缝倒影真实折角偏折与微崩边倒角捕光
- * - 靠墙 38cm 自然收哑微尘衰减（彻底消除左弯脚锯齿白斑！）
- */
-function createFloorPBRMaterial({ textures, reflectionTexture, reflectionMatrixUniform, litLamps = [] }) {
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0xffffff),
-    map: textures.floor.albedo,
-    normalMap: textures.floor.normal,
-    normalScale: new THREE.Vector2(0.72, 0.72),
-    roughnessMap: textures.floor.roughness,
-    roughness: 1.0,
-    aoMap: textures.floor.ao,
-    aoMapIntensity: 0.60,
-    metalness: 0.0,
-    envMapIntensity: 0.14,
-  });
-
-  const MAX_FL_LAMPS = 6;
-  const flLampPos = [];
-  const flLampDir = [];
-  for (let i = 0; i < MAX_FL_LAMPS; i++) {
-    const l = litLamps[i];
-    if (l) {
-      flLampPos.push(new THREE.Vector4(l.pos.x, l.pos.y, l.pos.z, l.glow));
-      flLampDir.push(new THREE.Vector3(l.dir.x, l.dir.y, l.dir.z));
-    } else {
-      flLampPos.push(new THREE.Vector4(0, -999, 0, 0));
-      flLampDir.push(new THREE.Vector3(0, -1, 0));
-    }
-  }
-
-  const uniforms = {
-    uMacroMap: { value: textures.floor.macro },
-    uDirectLM: { value: textures.baked.floorDirect },
-    uIndirectLM: { value: textures.baked.floorIndirect },
-    uPlanarRefl: { value: reflectionTexture },
-    uReflMatrix: reflectionMatrixUniform,
-    uInnerRadius: { value: ARCH.innerRadius },
-    uOuterRadius: { value: ARCH.outerRadius },
-    uCenterRadius: { value: ARCH.centerRadius },
-    uThetaMin: { value: ARCH.thetaMin },
-    uThetaMax: { value: ARCH.thetaMax },
-    uDirectScale: { value: BAKED_DIRECT_SCALE },
-    uIndirectScale: { value: BAKED_INDIRECT_SCALE },
-    uDay: daylight,
-    uFloorLamps: { value: flLampPos },
-    uFloorLampDirs: { value: flLampDir },
-    uFloorLampCount: { value: Math.min(litLamps.length, MAX_FL_LAMPS) },
-  };
-
-  mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFloorWorldPos;`)
-      .replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>\nvFloorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform sampler2D uMacroMap;
-        uniform sampler2D uDirectLM;
-        uniform sampler2D uIndirectLM;
-        uniform sampler2D uPlanarRefl;
-        uniform mat4 uReflMatrix;
-        uniform float uInnerRadius;
-        uniform float uOuterRadius;
-        uniform float uCenterRadius;
-        uniform float uThetaMin;
-        uniform float uThetaMax;
-        uniform float uDirectScale;
-        uniform float uIndirectScale;
-        ${skylightGLSL}
-        uniform vec4 uFloorLamps[${MAX_FL_LAMPS}];
-        uniform vec3 uFloorLampDirs[${MAX_FL_LAMPS}];
-        uniform int uFloorLampCount;
-        varying vec3 vFloorWorldPos;
-
-        float slabHash(float id) {
-          return fract(sin(id * 127.1 + 311.7) * 43758.5453);
-        }`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        {
-          float fTheta = atan(-vFloorWorldPos.z, vFloorWorldPos.x);
-          float fRad = length(vFloorWorldPos.xz);
-          float fArc = fTheta * uCenterRadius;
-
-          // 每 3.8m 混凝土独立浇筑分块编号（与 signedJoint == 0 真实锯切缝 100% 同相位对齐：接缝处同步产生板块色差/倾角偏折，板中绝无无缝跳变！）
-          float jWobble = (texture2D(uMacroMap, vec2(fRad * 1.45, fArc * 0.18)).r - 0.5) * 0.0095
-            + (texture2D(uMacroMap, vec2(fRad * 6.8, 0.31)).r - 0.5) * 0.0028;
-          float fArcW = fArc + jWobble;
-          float slabId = floor(fArcW / 3.8);
-          float sRandA = slabHash(slabId);
-          float sRandB = slabHash(slabId + 19.3);
-
-          // 锐阈值双层大尺度无平铺水磨混凝土混合（41° 旋转 + 每板块独立偏移，100% 杜绝透视网格重复斑点！）
-          vec2 slabUv = vMapUv + vec2(sRandA * 0.61, sRandB * 0.47);
-          vec2 slabUvRot = vec2(
-            slabUv.x * 0.755 - slabUv.y * 0.656 + 0.37,
-            slabUv.x * 0.656 + slabUv.y * 0.755 + 0.19
-          );
-          vec4 baseSlab = texture2D(map, slabUv);
-          vec4 altSlab = texture2D(map, slabUvRot);
-          float slabSel = texture2D(uMacroMap, vec2(fArc * 0.072 + sRandA * 0.4, (fRad - uInnerRadius) * 0.19 + sRandB * 0.3)).r;
-          diffuseColor.rgb = mix(baseSlab.rgb, altSlab.rgb, smoothstep(0.40, 0.60, slabSel));
-
-          float fm1 = texture2D(uMacroMap, vec2(fArc * 0.055, (fRad - uInnerRadius) * 0.18)).r;
-          float fm2 = texture2D(uMacroMap, vec2(fArc * 0.022 - 0.37, (fRad - uInnerRadius) * 0.08 + 0.31)).r;
-
-          // 偏冷石炭灰细磨混凝土地坪（仅在前景可见伸缩缝两侧保留极微弱批次色差，中远景平滑过渡杜绝无缝明暗横跳！）
-          float flum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(vec3(flum * 0.965, flum * 0.985, flum * 1.032), diffuseColor.rgb, 0.24);
-          float mCamDist = length(cameraPosition - vFloorWorldPos);
-          float mNearSlab = smoothstep(8.2, 4.4, mCamDist);
-          float slabTone = mix(1.0, mix(0.982, 1.018, sRandA), mNearSlab);
-          diffuseColor.rgb *= slabTone * mix(0.93, 1.07, mix(fm1, fm2, 0.45));
-
-          // 真实手工锯切建筑伸缩缝（有机起伏缝宽 5–10mm、微崩骨料边、暗灰聚氨酯填缝胶；自然延续至中远廊道，绝不仅留近景一条！）
-          float fwArc = max(fwidth(fArc), 0.0015);
-          float signedJoint = (fract((fArcW + 1.9) / 3.8) - 0.5) * 3.8;
-          float jDist = abs(signedJoint);
-          float opticalFade = smoothstep(0.115, 0.014, fwArc);
-          float widthVar = 0.74 + 0.56 * texture2D(uMacroMap, vec2(fRad * 4.6 + slabId * 0.4, 0.17)).r;
-          float caulkHalfW = max(0.0054, fwArc * 0.85) * widthVar;
-          float caulkMask = (1.0 - smoothstep(caulkHalfW * 0.38, caulkHalfW * 1.45, jDist)) * opticalFade;
-          float chipEdge = (smoothstep(caulkHalfW * 0.85, caulkHalfW * 2.4, jDist) * (1.0 - smoothstep(caulkHalfW * 2.4, caulkHalfW * 5.8, jDist))) * opticalFade;
-          float chipNoise = texture2D(uMacroMap, vec2(fArc * 3.8, fRad * 7.2)).r;
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.58 + vec3(0.014, 0.014, 0.015), caulkMask);
-          diffuseColor.rgb *= (1.0 + chipEdge * (chipNoise - 0.38) * 0.22);
-
-          // 靠墙 32cm 边缘微尘/收哑过渡 + 中央人行微抛光足迹路径
-          float dWallEdge = min(max(0.0, uOuterRadius - fRad), max(0.0, fRad - uInnerRadius));
-          // Sweeping terrazzo inlay, interrupted only by the expansion joints.
-          float across = fRad - uInnerRadius;
-          float turn = sin((fArc - 12.6) * 0.425);
-          float channel = across - 0.83 - 0.57 * turn;
-          float aa = max(fwidth(channel), 0.002);
-          float green = 1.0 - smoothstep(-aa,aa,channel);
-          float cream = 1.0 - smoothstep(0.060-aa,0.060+aa,abs(channel-0.115));
-          float brass = (1.0 - smoothstep(0.007,0.015 + aa,abs(channel))) * min(1.0,0.025/aa);
-          float outerBand = smoothstep(3.92-aa,3.92+aa,across);
-          vec3 stone = mix(vec3(1.09,1.036,0.966), vec3(0.27,0.415,0.37), green);
-          stone = mix(stone,vec3(0.50,0.48,0.43),outerBand);
-          stone = mix(stone,vec3(1.76,1.64,1.35),cream);
-          diffuseColor.rgb *= stone;
-          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.45,0.23,0.082),brass);
-          vec2 chipUv = vec2(fArc,across) * 41.0;
-          float flake = slabHash(dot(floor(chipUv),vec2(1.0,71.0)));
-          float chips = 1.0 - smoothstep(0.13,0.28,length(fract(chipUv) - 0.5));
-          diffuseColor.rgb *= 1.0 + (flake - 0.5) * chips * (1.0 - smoothstep(0.22,0.78,aa*41.0));
-          float dustPattern = texture2D(uMacroMap, vec2(fArc * 0.38, fRad * 1.9)).r;
-          diffuseColor.rgb *= (1.0 - exp(-dWallEdge * 6.5) * (0.04 + 0.05 * dustPattern));
-        }`
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        {
-          float rfArc = atan(-vFloorWorldPos.z, vFloorWorldPos.x) * uCenterRadius;
-          float rfRad = length(vFloorWorldPos.xz);
-          float rWobble = (texture2D(uMacroMap, vec2(rfRad * 1.45, rfArc * 0.18)).r - 0.5) * 0.0095
-            + (texture2D(uMacroMap, vec2(rfRad * 6.8, 0.31)).r - 0.5) * 0.0028;
-          float rfArcW = rfArc + rWobble;
-          float rSlabId = floor(rfArcW / 3.8);
-          float rSlabOff = slabHash(rSlabId + 7.1);
-          float rCamDist = length(cameraPosition - vFloorWorldPos);
-          float rNearMask = smoothstep(8.0, 4.4, rCamDist);
-
-          // 细腻连贯的细磨密封混凝土光泽分布（近中景保留真实板块光泽差，远端自然收敛杜绝跨缝明暗硬切！）
-          vec2 rUvA = vRoughnessMapUv + vec2(slabHash(rSlabId) * 0.61, slabHash(rSlabId + 19.3) * 0.47);
-          vec2 rUvB = vec2(rUvA.x * 0.755 - rUvA.y * 0.656 + 0.37, rUvA.x * 0.656 + rUvA.y * 0.755 + 0.19);
-          float rSel = texture2D(uMacroMap, vec2(rfArc * 0.072 + slabHash(rSlabId) * 0.4, (rfRad - uInnerRadius) * 0.19)).r;
-          float baseR = mix(texture2D(roughnessMap, rUvA).g, texture2D(roughnessMap, rUvB).g, smoothstep(0.40, 0.60, rSel));
-          float rMacroF = texture2D(uMacroMap, vec2(rfArc * 0.055, (rfRad - uInnerRadius) * 0.18)).r;
-          float walkLane = exp(-pow((rfRad - uCenterRadius) / 1.15, 2.0));
-          float walkPatch = texture2D(uMacroMap, vec2(rfArc * 0.042 + 0.2, (rfRad - uInnerRadius) * 0.62)).r;
-          float dWallR = min(max(0.0, uOuterRadius - rfRad), max(0.0, rfRad - uInnerRadius));
-
-          float fwR = max(fwidth(rfArc), 0.0015);
-          float jDistR = abs(fract((rfArcW + 1.9) / 3.8) - 0.5) * 3.8;
-          float grooveR = (1.0 - smoothstep(max(0.0048, fwR * 0.6), max(0.013, fwR * 1.45), jDistR)) * smoothstep(0.115, 0.014, fwR);
-
-          roughnessFactor = clamp(
-            mix(0.35, 0.44, baseR)
-            + (rMacroF - 0.5) * 0.028
-            + (rSlabOff - 0.5) * 0.058 * rNearMask
-            - walkLane * (0.028 + 0.024 * walkPatch)
-            + exp(-dWallR * 7.2) * 0.14
-            + grooveR * 0.44,
-            0.30,
-            0.88
-          );
-        }`
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-        {
-          float flTheta = atan(-vFloorWorldPos.z, vFloorWorldPos.x);
-          float flRad = length(vFloorWorldPos.xz);
-          float flArc = flTheta * uCenterRadius;
-          float flWobble = (texture2D(uMacroMap, vec2(flRad * 1.45, flArc * 0.18)).r - 0.5) * 0.0095
-            + (texture2D(uMacroMap, vec2(flRad * 6.8, 0.31)).r - 0.5) * 0.0028;
-          float flArcW = flArc + flWobble;
-          float flSlabId = floor(flArcW / 3.8);
-
-          vec2 lmUv = vec2(
-            clamp((flTheta - uThetaMin) / (uThetaMax - uThetaMin), 0.001, 0.999),
-            clamp((flRad - (uInnerRadius - 0.15)) / ((uOuterRadius + 0.15) - (uInnerRadius - 0.15)), 0.002, 0.998)
-          );
-
-          vec3 bakedDir = pow(texture2D(uDirectLM, lmUv).rgb, vec3(2.2)) * uDirectScale;
-          vec3 bakedInd = pow(texture2D(uIndirectLM, lmUv).rgb, vec3(2.2)) * uIndirectScale;
-
-          // 远端 61.5° 下一展厅自然天光门洞沿地坪连续漫洒的柔和暖光楔（自然过渡跨缝，绝无突然截止的硬线！）
-          float portalSpill = smoothstep(0.76, 1.06, flTheta) * exp(-pow((flRad - (uInnerRadius + 1.55)) / 1.95, 2.0));
-          vec3 portalDiffuse = vec3(0.068, 0.064, 0.058) * portalSpill;
-
-          reflectedLight.directDiffuse = vec3(0.0);
-          reflectedLight.directSpecular = vec3(0.0);
-          reflectedLight.indirectDiffuse = diffuseColor.rgb * (bakedDir * 1.06 + bakedInd * 1.36 + portalDiffuse);
-          float pendantX = mod(flArc - 19.2 + 4.8, 9.6) - 4.8;
-          vec2 pendantOffset = vec2(pendantX, flRad - 40.0);
-          reflectedLight.indirectDiffuse += (1.0-uDay) * diffuseColor.rgb * vec3(0.50,0.32,0.19)
-            * exp(-dot(pendantOffset,pendantOffset) * 0.56);
-          float daylightEdge = smoothstep(0.0, 0.64, min(flRad-uInnerRadius, uOuterRadius-flRad));
-          vec3 floorSky = vec3(1.92,2.02,2.14) * (0.62 + 0.38 * daylightEdge);
-          vec3 floorSun = vec3(6.25,5.28,3.88) * skylight(vFloorWorldPos);
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * uDay * (floorSky + floorSun);
-
-          // 物理距离自适应的现浇水磨混凝土地坪微起伏（克制真实，彻底消除“液态正弦 S 波”油光假象，同时仅在前景真实伸缩缝处产生板块折角！）
-          float camDist = max(1.0, length(cameraPosition - vFloorWorldPos));
-          float distAtten = clamp(5.0 / camDist, 0.08, 1.0);
-          float nearSlabMask = smoothstep(7.8, 4.4, camDist);
-          vec2 waveUv = vec2(flArc * 0.052, (flRad - uInnerRadius) * 0.13);
-          float wC = texture2D(uMacroMap, waveUv).r;
-          float wU = texture2D(uMacroMap, waveUv + vec2(0.065, 0.0)).r;
-          float wV = texture2D(uMacroMap, waveUv + vec2(0.0, 0.065)).r;
-          // 极细腻平缓的建筑水磨混凝土地坪平整度起伏（绝不过弯成油面波浪！）
-          vec2 smoothTrowel = vec2(
-            sin(flArc * 0.82 + flRad * 1.30) * 0.0046 + cos(flArc * 1.72 - flRad * 1.05) * 0.0026,
-            cos(flRad * 1.48 + flArc * 0.68) * 0.0054 + sin(flArc * 1.26 + flRad * 2.15) * 0.0028
-          );
-          vec2 floorWaveGrad = vec2(wU - wC, wV - wC) * 0.0065 + smoothTrowel;
-
-          // 仅在前景可见伸缩缝（<7.8m）保留真实板块微倾角与光泽微差，彻底根除中远景 y=17%/y=43% 突兀横切台阶！
-          vec2 slabTilt = vec2(
-            (slabHash(flSlabId + 2.7) - 0.5) * 0.016,
-            (slabHash(flSlabId + 11.4) - 0.5) * 0.022
-          ) * nearSlabMask;
-          float slabGlossShift = mix(1.0, mix(0.92, 1.08, slabHash(flSlabId + 7.1)), nearSlabMask);
-
-          float fwFl = max(fwidth(flArc), 0.0015);
-          float signedJ = (fract((flArcW + 1.9) / 3.8) - 0.5) * 3.8;
-          float optFade = smoothstep(0.115, 0.014, fwFl);
-          float jAbs = abs(signedJ);
-          float bevelSlope = sign(signedJ) * smoothstep(0.028, 0.0068, jAbs) * smoothstep(0.0032, 0.0068, jAbs) * optFade;
-          float grooveMask = (1.0 - smoothstep(max(0.0048, fwFl * 0.55), max(0.012, fwFl * 1.45), jAbs)) * optFade;
-
-          vec4 reflClip = uReflMatrix * vec4(vFloorWorldPos, 1.0);
-          vec2 reflUv = (reflClip.xy / max(reflClip.w, 0.0001)) * 0.5 + 0.5;
-          vec3 nDelta = normal - nonPerturbedNormal;
-          vec2 uvJitter =
-            nDelta.xy * (0.0026 + roughnessFactor * 0.0020) * distAtten +
-            floorWaveGrad * (0.85 + roughnessFactor * 0.30) * distAtten +
-            slabTilt +
-            vec2(bevelSlope * 0.016, bevelSlope * 0.044) * nearSlabMask;
-          vec2 safeUv = clamp(reflUv + uvJitter, vec2(0.004), vec2(0.996));
-          vec3 planarCol = texture2D(uPlanarRefl, safeUv).rgb;
-
-          // 密封细磨水磨混凝土地坪物理电介质 Schlick 菲涅尔
-          vec3 Vw = normalize(cameraPosition - vFloorWorldPos);
-          float ndv = clamp(Vw.y, 0.0, 1.0);
-          float schlick = 0.044 + 0.58 * pow(1.0 - ndv, 3.65);
-          float glossMask = pow(clamp(1.0 - roughnessFactor, 0.0, 1.0), 0.92);
-          float dOut = max(0.0, uOuterRadius - flRad);
-          float dIn = max(0.0, flRad - uInnerRadius);
-          float cornerMask = smoothstep(0.0, 0.14, dOut) * smoothstep(0.0, 0.78, dIn);
-          float reflWeight = schlick * glossMask * slabGlossShift * (0.04 + 0.96 * cornerMask) * (1.0 - grooveMask * 0.90) * 2.08;
-
-          // 真实双瓣密封混凝土 GGX 射灯高光（叠加大尺度镘刀法线波浪，彻底打破数学圆盘感！）
-          vec3 tangArc = vec3(-sin(flTheta), 0.0, -cos(flTheta));
-          vec3 radDir = vec3(cos(flTheta), 0.0, -sin(flTheta));
-          vec3 Nw = normalize(
-            vec3(0.0, 1.0, 0.0)
-            + tangArc * (floorWaveGrad.x * 2.6 + nDelta.x * 0.22 + bevelSlope * 0.28)
-            + radDir * (floorWaveGrad.y * 2.6 + nDelta.y * 0.22)
-          );
-          float alphaBroad = clamp(roughnessFactor * roughnessFactor * 0.50, 0.058, 0.14);
-          float alphaCore = clamp(roughnessFactor * roughnessFactor * 0.20, 0.022, 0.056);
-          float a2B = alphaBroad * alphaBroad;
-          float a2C = alphaCore * alphaCore;
-          vec3 lampSpecSum = vec3(0.0);
-          for (int i = 0; i < ${MAX_FL_LAMPS}; i++) {
-            if (i >= uFloorLampCount) break;
-            vec3 toL = uFloorLamps[i].xyz - vFloorWorldPos;
-            float d2 = dot(toL, toL) + 0.45;
-            vec3 Lw = toL / sqrt(d2);
-            float coneVis = smoothstep(0.18, 0.62, dot(-Lw, uFloorLampDirs[i]));
-            vec3 Hw = normalize(Vw + Lw);
-            float ndh = max(0.0, dot(Nw, Hw));
-            float ndl = max(0.0, dot(Nw, Lw));
-            float dB = a2B / (3.14159 * pow(ndh * ndh * (a2B - 1.0) + 1.0, 2.0) + 1e-5);
-            float dC = a2C / (3.14159 * pow(ndh * ndh * (a2C - 1.0) + 1.0, 2.0) + 1e-5);
-            float F = 0.028 + 0.62 * pow(1.0 - clamp(dot(Hw, Vw), 0.0, 1.0), 4.4);
-            float specVal = (dB * 0.65 + dC * 0.35) * F * ndl * coneVis * (1.55 * uFloorLamps[i].w / d2);
-            lampSpecSum += vec3(1.06, 0.96, 0.82) * min(specVal, 0.22);
-          }
-
-          // 断续不均质的真实锯切微倒角捕光（克制断续，绝不出现 1px 连续高亮金属线！）
-          float lipNoise = texture2D(uMacroMap, vec2(flRad * 4.4, flArc * 1.7)).r;
-          float lipBroken = smoothstep(0.36, 0.86, lipNoise);
-          float lipCatch = max(0.0, bevelSlope) * (0.022 * (0.28 + 0.72 * lipBroken)) * (0.28 + dot(bakedDir + bakedInd + planarCol * 2.0, vec3(0.33)));
-
-          reflectedLight.indirectSpecular =
-            reflectedLight.indirectSpecular * 0.05
-            + planarCol * reflWeight
-            + lampSpecSum * (1.0 - grooveMask * 0.90) * (0.14 + 0.86 * cornerMask)
-            + vec3(lipCatch);
-        }`
-      );
-  };
-
-  mat.customProgramCacheKey = () => 'gallery-floor-baked-planar-v11';
-  return mat;
-}
-
-/**
- * 创建声学微喷灰泥暗顶 PBR 材质（细密冷静声学质感，与墙面手工批刮和地面混凝土明显区分）
- */
 function createCeilingPBRMaterial(textures) {
   const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0xffffff),
@@ -1145,6 +523,7 @@ function createSoftGlowTexture() {
 function buildRecessedCeilingAndFixtures(scene, thetaMin, thetaMax, ceilingMat, lampPositions) {
   const archGroup = new THREE.Group();
   const glareSprites = [];
+  const fixtures = [];
   const troughHalfW = 0.068;
   const troughDepth = 0.072;
   const H = ARCH.wallHeight;
@@ -1493,7 +872,7 @@ function buildRecessedCeilingAndFixtures(scene, thetaMin, thetaMax, ceilingMat, 
         '#include <map_fragment>',
         `#include <map_fragment>
         {
-          float bArc = atan(-vBaseWPos.z, vBaseWPos.x) * 40.0;
+          float bArc = atan(-vBaseWPos.z, vBaseWPos.x) * ${galleryRadius.toFixed(1)};
           float bId = floor(bArc / 2.4);
           float bTone = 0.86 + 0.28 * fract(sin(bId * 91.7) * 43758.5);
           float bJoint = abs(fract(bArc / 2.4) - 0.5) * 2.4;
@@ -1826,8 +1205,8 @@ function buildRecessedCeilingAndFixtures(scene, thetaMin, thetaMax, ceilingMat, 
     spillMesh.rotation.y = cfg.theta + Math.PI * 0.5;
     spillMesh.rotation.x = Math.PI * 0.5;
     archGroup.add(spillMesh);
-
     archGroup.add(lampGroup);
+    fixtures.push({ arc: cfg.theta * ARCH.centerRadius, lampGroup, glareSprite, spillMesh });
   }
 
   lampPositions.forEach(addLampFixture);
@@ -1849,7 +1228,16 @@ function buildRecessedCeilingAndFixtures(scene, thetaMin, thetaMax, ceilingMat, 
     }
   }
 
-  return { archGroup, updateLampGlare };
+  function followLamps(arc, lights) {
+    for (const f of fixtures) {
+      const near = f.arc >= arc - 9 && f.arc < arc + 56;
+      f.lampGroup.visible = f.glareSprite.visible = f.spillMesh.visible = near;
+    }
+    lights.slice(0, MAX_LIT_LAMPS).forEach(({pos,glow}, i) => {
+      litLampVecs[i].set(pos.x,pos.y,pos.z,glow);
+    });
+  }
+  return { archGroup, updateLampGlare, followLamps };
 }
 
 /**
@@ -2004,81 +1392,13 @@ function buildMiteredBeveledFrame(frameWidth, frameHeight, border, totalDepth, f
 /**
  * 绘制实体美术馆墙面展签板（严格遵循上方画框 3 档浓重投影内的能量守恒：绝无发光白字或高光亮边！）
  */
-function drawPlaqueCanvas(canvas, issue, isCompactPortrait) {
-  const W = canvas.width;
-  const H = canvas.height;
-  const ctx = canvas.getContext('2d');
-
-  // 处于投影本影内的哑光深岩灰阳极铝底色（无人工反光描边！）
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-  bgGrad.addColorStop(0, '#121315');
-  bgGrad.addColorStop(1, '#191a1d');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.010)';
-  for (let y = 0; y < H; y += 3) {
-    ctx.fillRect(0, y, W, 1);
-  }
-
-  const sansStack =
-    '"Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
-  const monoStack =
-    '"JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-
-  const s = W / 1280;
-  const padX = Math.round(74 * s);
-  const metaLine = `${issue.number} · ${issue.date} · WEIMAR 1919`;
-  const titleLine = issue.theme;
-  const specLine = '档案级微喷 · 310g 无酸棉纸 · 340 × 191 cm';
-
-  if (isCompactPortrait) {
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    const mSize = Math.round(34 * s);
-    const tSize = Math.round(68 * s);
-    ctx.font = `500 ${mSize}px ${monoStack}`;
-    ctx.fillStyle = '#5c5852';
-    ctx.fillText(`${issue.number} · ${issue.date}`, padX, Math.round(92 * s));
-    ctx.font = `600 ${tSize}px ${sansStack}`;
-    ctx.fillStyle = '#827c75';
-    ctx.fillText(titleLine, padX, Math.round(178 * s));
-    return;
-  }
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  const metaSize = Math.round(25 * s);
-  let titleSize = Math.round(52 * s);
-  const specSize = Math.round(22 * s);
-
-  const maxTextWidth = W - padX * 2;
-  ctx.font = `600 ${titleSize}px ${sansStack}`;
-  while (ctx.measureText(titleLine).width > maxTextWidth && titleSize > Math.round(36 * s)) {
-    titleSize -= 2;
-    ctx.font = `600 ${titleSize}px ${sansStack}`;
-  }
-
-  // 严格匹配 3 档投影本影内的文字亮度（远暗于上方直射光海报白纸！）
-  ctx.font = `500 ${metaSize}px ${monoStack}`;
-  ctx.fillStyle = '#58544e';
-  ctx.fillText(metaLine, padX, Math.round(68 * s));
-
-  ctx.font = `600 ${titleSize}px ${sansStack}`;
-  ctx.fillStyle = '#7e7972';
-  ctx.fillText(titleLine, padX, Math.round(134 * s));
-
-  ctx.fillStyle = 'rgba(140, 134, 126, 0.14)';
-  ctx.fillRect(padX, Math.round(154 * s), Math.round(260 * s), Math.max(1, Math.round(1.5 * s)));
-
-  ctx.font = `400 ${specSize}px ${sansStack}`;
-  ctx.fillStyle = '#524f4a';
-  ctx.fillText(specLine, padX, Math.round(192 * s));
+function drawPlaqueCanvas(canvas) {
+  const g=canvas.getContext('2d');
+  g.fillStyle='#ebe8dd'; g.fillRect(0,0,canvas.width,canvas.height);
+  g.fillStyle='#252521'; g.font='600 72px "Microsoft YaHei",sans-serif';
+  g.fillText('C11',42,101); g.fillText('包豪斯',236,101);
 }
 
-/**
- * 绘制左墙真实美术馆印刷策展前言纸本（暖石灰无酸棉纸 + 炭黑活字印刷排版，彻底告别“暗黑网页 UI 屏幕”感！）
- */
 function drawCuratorialPanelCanvas(canvas, issue) {
   const W = canvas.width;
   const H = canvas.height;
@@ -2152,71 +1472,6 @@ function drawCuratorialPanelCanvas(canvas, issue) {
   ctx.font = `400 22px ${mono}`;
   ctx.fillStyle = '#423f3a';
   ctx.fillText('CURATED ARCHIVE  ·  ISSUE 01 ON VIEW  ·  RIGHT GALLERY WALL', 88, H - 96);
-}
-
-/**
- * 绘制右墙预留展位内衬：真实天然未漂白比利时粗亚麻布底衬 + 10mm 深 8-ply 卡纸开窗强定向落影 + 实体纸签落影（待刊空位）
- */
-function drawReservedPassePartoutCanvas(canvas, labelText) {
-  const W = canvas.width;
-  const H = canvas.height;
-  const ctx = canvas.getContext('2d');
-
-  // 底层天然深暖棕灰亚麻织物底色（带真实经纬编织层次）
-  ctx.fillStyle = '#3c3730';
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.fillStyle = 'rgba(240, 232, 218, 0.036)';
-  for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 1);
-  ctx.fillStyle = 'rgba(12, 10, 8, 0.055)';
-  for (let x = 0; x < W; x += 5) ctx.fillRect(x, 0, 1, H);
-
-  // 10mm 厚 3D 外卡纸开窗内沿投在深凹亚麻背板上的清晰定向顶影 + 左影（与头顶射灯角度严格吻合！）
-  const mx = Math.round(W * 0.11);
-  const my = Math.round(H * 0.14);
-  const iw = W - mx * 2;
-  const ih = H - my * 2;
-  const topSh = ctx.createLinearGradient(0, my, 0, my + 68);
-  topSh.addColorStop(0, 'rgba(4, 3, 2, 0.92)');
-  topSh.addColorStop(0.32, 'rgba(5, 4, 3, 0.68)');
-  topSh.addColorStop(1, 'rgba(6, 5, 4, 0.0)');
-  ctx.fillStyle = topSh;
-  ctx.fillRect(mx, my, iw, 68);
-
-  const leftSh = ctx.createLinearGradient(mx, 0, mx + 34, 0);
-  leftSh.addColorStop(0, 'rgba(4, 3, 2, 0.62)');
-  leftSh.addColorStop(1, 'rgba(6, 5, 4, 0.0)');
-  ctx.fillStyle = leftSh;
-  ctx.fillRect(mx, my, 34, ih);
-
-  const rightSh = ctx.createLinearGradient(mx + iw, 0, mx + iw - 28, 0);
-  rightSh.addColorStop(0, 'rgba(4, 3, 2, 0.50)');
-  rightSh.addColorStop(1, 'rgba(6, 5, 4, 0.0)');
-  ctx.fillStyle = rightSh;
-  ctx.fillRect(mx + iw - 28, my, 28, ih);
-
-  // 居中实体美术馆布展无酸厚纸签落影（本体由独立 3D 立体厚纸板网格承托，双层阴影极具景深！）
-  const cardW = Math.round(W * 0.28);
-  const cardH = Math.round(H * 0.19);
-  const cx = Math.round((W - cardW) * 0.5);
-  const cy = Math.round((H - cardH) * 0.5);
-  ctx.fillStyle = 'rgba(4, 3, 2, 0.62)';
-  ctx.fillRect(cx + 4, cy + 12, cardW + 4, cardH + 6);
-  ctx.fillStyle = '#928b7f';
-  ctx.fillRect(cx, cy, cardW, cardH);
-  ctx.strokeStyle = 'rgba(28, 26, 23, 0.24)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(cx + 10, cy + 10, cardW - 20, cardH - 20);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '600 32px "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif';
-  ctx.fillStyle = '#1f1e1c';
-  ctx.fillText(labelText, W * 0.5, cy + cardH * 0.42);
-
-  ctx.font = '500 16px "JetBrains Mono", ui-monospace, Menlo, monospace';
-  ctx.fillStyle = '#403d38';
-  ctx.fillText('NEXT ISSUE · ARCHIVAL MOUNT', W * 0.5, cy + cardH * 0.72);
 }
 
 /**
@@ -2420,13 +1675,13 @@ function createRaytracedMuseumGlazingMaterial({
           float hR = length(hit.xz);
           vec2 cUv = vec2(
             clamp((hTh - uThetaMin) / (uThetaMax - uThetaMin), 0.001, 0.999),
-            clamp((hR - 37.5) / 5.0, 0.002, 0.998)
+            clamp((hR - ${ (galleryRadius-2.5).toFixed(2) }) / 5.0, 0.002, 0.998)
           );
           vec3 cLight = pow(texture2D(uCeilLM, cUv).rgb, vec3(2.2)) * 1.2;
           reflCol = vec3(0.11, 0.115, 0.125) * cLight * 1.9;
           // 真实顶面嵌入式暗轨槽（深灰暗凹槽，绝非虚假发光白色灯带！）
-          float dTrIn = abs(hR - 39.04);
-          float dTrOut = abs(hR - 40.96);
+          float dTrIn = abs(hR - ${TRACK_R_INNER.toFixed(2)});
+          float dTrOut = abs(hR - ${TRACK_R_OUTER.toFixed(2)});
           float recessMask = smoothstep(0.085, 0.055, min(dTrIn, dTrOut));
           reflCol *= mix(1.0, 0.34, recessMask);
         } else if (tWall < tFloor && tWall < 45.0) {
@@ -2622,8 +1877,13 @@ function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, tex
   group.add(miteredFrame.group);
 
   // 完整 16:9 艺术微喷棉纸海报
-  const posterTex = textureLoader.load(issue.posterFull, () => {
-    if (onTextureReady) onTextureReady();
+  const posterTex = textureLoader.load(issue.posterFull, onTextureReady, undefined, () => {
+    // Preserve a readable print even if the full-size asset is unavailable.
+    textureLoader.load(issue.posterPreview, preview => {
+      posterTex.image = preview.image;
+      posterTex.needsUpdate = true;
+      onTextureReady();
+    }, undefined, onTextureReady);
   });
   posterTex.colorSpace = THREE.SRGBColorSpace;
   posterTex.anisotropy = maxAnisotropy;
@@ -2644,7 +1904,7 @@ function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, tex
     ? createPlanarMirrorGlazingMaterial({
         planarTexture: glassPlanar.texture,
         planarMatrixUniform: glassPlanar.matrixUniform,
-        gain: 0.46,
+        gain: .325,
         arTint: [0.90, 1.04, 1.02],
       })
     : createRaytracedMuseumGlazingMaterial({
@@ -2665,8 +1925,8 @@ function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, tex
 
   // 15mm 厚哑光深岩灰阳极铝展签板（2.5K 超清排版字体，彻底消除近景展签文字与海报眉题的清晰度落差！）
   const plaqueCanvas = document.createElement('canvas');
-  plaqueCanvas.width = 2560;
-  plaqueCanvas.height = 480;
+  plaqueCanvas.width = 960;
+  plaqueCanvas.height = 152;
   drawPlaqueCanvas(plaqueCanvas, issue, false);
 
   const plaqueTex = new THREE.CanvasTexture(plaqueCanvas);
@@ -2683,7 +1943,7 @@ function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, tex
   // 严格阻断直射 SpotLight 穿透画框：3 档深影内展签文字严格服从阴影照度守恒，15mm 实体厚边保留微弱侧缘立体捕光！
   function maskInFrameUmbra(mat, tag, edgeKind = 'face') {
     const fresAmt = edgeKind === 'top' ? '0.010' : edgeKind === 'side' ? '0.052' : '0.032';
-    const diffCol = edgeKind === 'top' ? 'vec3(0.16, 0.155, 0.15)' : edgeKind === 'side' ? 'vec3(0.42, 0.40, 0.38)' : 'vec3(0.19, 0.185, 0.178)';
+    const diffCol = edgeKind === 'top' ? 'vec3(0.16, 0.155, 0.15)' : edgeKind === 'side' ? 'vec3(0.42, 0.40, 0.38)' : 'vec3(0.56, 0.55, 0.51)';
     mat.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <lights_fragment_end>',
@@ -2828,213 +2088,6 @@ function buildIssueExhibit(issue, theta, side, maxAnisotropy, textureLoader, tex
 }
 
 /**
- * 构建真实博物馆双层无酸卡纸装裱预留展位（45° 实木拼角框 + 斜切卡纸开窗 + 顶框内投影 + 光追防眩玻璃）
- * 彻底消除“空白暗灰占位模型”，100% 诚实标注“待刊空位”
- */
-function buildReservedExhibit(slot, theta, side, maxAnisotropy, textures, reflLamps = []) {
-  const width = 2.55;
-  const height = 2.55 * (9 / 16);
-  const border = 0.040;
-  const depth = 0.062;
-  const frameWidth = width + 2 * border;
-  const frameHeight = height + 2 * border;
-  const radius = computeFrameMountRadius(side, frameWidth, depth);
-
-  const group = new THREE.Group();
-  group.position.set(
-    radius * Math.cos(theta),
-    ARCH.frameCenterY,
-    -radius * Math.sin(theta)
-  );
-  group.rotation.y = computeWallRotationY(side, theta);
-
-  const mountD = side === 'inner' ? 0.06 : 0.10;
-  const mountMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(frameWidth * 0.66, frameHeight - 0.18, mountD),
-    new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.92 })
-  );
-  mountMesh.position.z = -(depth * 0.5 + mountD * 0.5 - 0.01);
-  group.add(mountMesh);
-
-  const frameMat = enhanceWoodFrameMaterial(
-    new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0x383430),
-      map: textures.frame.albedo,
-      normalMap: textures.frame.normal,
-      normalScale: new THREE.Vector2(0.30, 0.30),
-      roughnessMap: textures.frame.roughness,
-      roughness: 0.60,
-      metalness: 0.06,
-      envMapIntensity: 0.85,
-    }),
-    frameWidth,
-    frameHeight,
-    'reserved'
-  );
-
-  const backingMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(frameWidth - 0.014, frameHeight - 0.014, depth - 0.014),
-    new THREE.MeshStandardMaterial({ color: 0x131315, roughness: 0.92 })
-  );
-  backingMesh.position.z = -0.008;
-  group.add(backingMesh);
-
-  const rails = buildMiteredBeveledFrame(frameWidth, frameHeight, border, depth + 0.024, frameMat);
-  rails.group.position.z = 0.012;
-  group.add(rails.group);
-
-  // 真实博物馆双层无酸卡纸预留装裱版面
-  const matCanvas = document.createElement('canvas');
-  matCanvas.width = 1280;
-  matCanvas.height = 720;
-  drawReservedPassePartoutCanvas(matCanvas, slot.labelText);
-  const matTex = new THREE.CanvasTexture(matCanvas);
-  matTex.colorSpace = THREE.SRGBColorSpace;
-  matTex.anisotropy = maxAnisotropy;
-  matTex.minFilter = THREE.LinearMipmapLinearFilter;
-  matTex.magFilter = THREE.LinearFilter;
-
-  const backplateMat = new THREE.MeshStandardMaterial({
-    map: matTex,
-    // The unprinted mat and the poster share a fine paper grain.
-    normalMap: textures.paper.normal,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    roughness: 0.94,
-    metalness: 0.0,
-    envMapIntensity: 0.08,
-  });
-  backplateMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      {
-        // 顶框与左框内沿明显物理阴影 + 自上而下的真实射灯衰减梯度（与外框向右下方落影方向严格一致！）
-        float dTop = 1.0 - vMapUv.y;
-        float topUmbra = mix(0.24, 1.0, smoothstep(0.010, 0.036, dTop));
-        float topPen = mix(0.66, 1.0, smoothstep(0.024, 0.088, dTop));
-        float sideL = mix(0.54, 1.0, smoothstep(0.004, 0.030, vMapUv.x));
-        float sideR = mix(0.84, 1.0, smoothstep(0.002, 0.012, 1.0 - vMapUv.x));
-        float vertSpot = mix(0.48, 1.18, smoothstep(0.0, 0.88, vMapUv.y));
-        float horizSpot = mix(0.76, 1.06, exp(-pow((vMapUv.x - 0.5) / 0.46, 2.0)));
-        reflectedLight.directDiffuse = vec3(0.0);
-        reflectedLight.indirectDiffuse = diffuseColor.rgb * vec3(0.76, 0.72, 0.67) * vertSpot * horizSpot * topUmbra * topPen * sideL * sideR;
-      }`
-    );
-  };
-  backplateMat.customProgramCacheKey = () => 'gallery-reserved-passepartout-v6';
-
-  const backplateMesh = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.004, height + 0.004), backplateMat);
-  backplateMesh.position.z = depth * 0.5 - 0.010;
-  backplateMesh.userData = { wallSide: side };
-  group.add(backplateMesh);
-
-  // 真实 10mm 厚 8-ply 博物馆无酸斜切卡纸开窗浮层（清晰可见 45° 米白无酸纸芯斜切捕光边与下沿受光立体感，彻底告别平面假卡纸！）
-  const matShape = new THREE.Shape();
-  const mw = width * 0.5;
-  const mh = height * 0.5;
-  const winW = mw * (1.0 - 0.22);
-  const winH = mh * (1.0 - 0.28);
-  matShape.moveTo(-mw, -mh);
-  matShape.lineTo(mw, -mh);
-  matShape.lineTo(mw, mh);
-  matShape.lineTo(-mw, mh);
-  matShape.closePath();
-  const matHole = new THREE.Path();
-  matHole.moveTo(-winW, -winH);
-  matHole.lineTo(-winW, winH);
-  matHole.lineTo(winW, winH);
-  matHole.lineTo(winW, -winH);
-  matHole.closePath();
-  matShape.holes.push(matHole);
-  const mat3dGeom = new THREE.ExtrudeGeometry(matShape, {
-    depth: 0.009,
-    bevelEnabled: true,
-    bevelThickness: 0.0078,
-    bevelSize: 0.0078,
-    bevelSegments: 3,
-  });
-  const mat3dFaceMat = new THREE.MeshStandardMaterial({
-    color: 0x615c53,
-    normalMap: textures.paper.normal,
-    normalScale: new THREE.Vector2(0.28, 0.28),
-    roughness: 0.94,
-    metalness: 0.0,
-    envMapIntensity: 0.08,
-  });
-  // 为外圈 3D 无酸卡纸补上突出顶框投下的真实 3.5cm 陡斜顶沿阴影 + 自上而下射灯渐变（彻底消除“顶框对内卡纸零投影”漏洞！）
-  mat3dFaceMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uMatHalf = { value: new THREE.Vector2(mw, mh) };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vMatLocalXY;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMatLocalXY = position.xy;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uMatHalf;\nvarying vec2 vMatLocalXY;')
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-        {
-          float normY = clamp(vMatLocalXY.y / max(uMatHalf.y, 0.001) * 0.5 + 0.5, 0.0, 1.0);
-          float normX = clamp(vMatLocalXY.x / max(uMatHalf.x, 0.001) * 0.5 + 0.5, 0.0, 1.0);
-          float dTopM = 1.0 - normY;
-          float topBezelSh = mix(0.22, 1.0, smoothstep(0.012, 0.048, dTopM)) * mix(0.60, 1.0, smoothstep(0.030, 0.115, dTopM));
-          float sideBezelSh = mix(0.52, 1.0, smoothstep(0.005, 0.032, normX)) * mix(0.84, 1.0, smoothstep(0.003, 0.014, 1.0 - normX));
-          float vertGradM = mix(0.68, 1.12, smoothstep(0.0, 0.85, normY));
-          reflectedLight.indirectDiffuse *= topBezelSh * sideBezelSh * vertGradM;
-          reflectedLight.directDiffuse *= topBezelSh * sideBezelSh;
-        }`
-      );
-  };
-  mat3dFaceMat.customProgramCacheKey = () => 'gallery-reserved-mat3d-face-v11';
-  // 温润柔哑的 45° 浅米灰无酸棉纸芯斜切面（无 1px 断续过亮锯齿白线！）
-  const mat3dBevelMat = new THREE.MeshStandardMaterial({
-    color: 0x847e74,
-    roughness: 0.94,
-    metalness: 0.0,
-    envMapIntensity: 0.06,
-  });
-  const mat3dMesh = new THREE.Mesh(mat3dGeom, [mat3dFaceMat, mat3dBevelMat]);
-  mat3dMesh.position.z = depth * 0.5 - 0.011;
-  group.add(mat3dMesh);
-
-  // 配备真实实时平面/光追防眩玻璃（确保斜视预留框同样具有清晰真实的斜角玻璃反射！）
-  const glazingMat = createRaytracedMuseumGlazingMaterial({
-    side,
-    textures,
-    oppositeFrameTheta: ARCH.slotStartDeg * DEG + 0.56 * (ARCH.slotSpacing / ARCH.centerRadius),
-    oppositeFrameHalfW: 1.08,
-    oppositeFrameHalfH: 0.71,
-    reflLamps,
-  });
-  glazingMat.uniforms.uOpacityScale.value = 2.4;
-  const glazingMesh = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.004, height + 0.004), glazingMat);
-  glazingMesh.position.z = depth * 0.5 + 0.010;
-  glazingMesh.renderOrder = 2;
-  group.add(glazingMesh);
-
-  // 保持兼容接口（labelMesh 已直接印入卡纸窗内，不再额外悬浮发光文字）
-  const dummyLabelMat = { opacity: 1 };
-
-  return {
-    type: 'reserved',
-    side,
-    slot,
-    theta,
-    group,
-    backplateMesh,
-    labelMesh: backplateMesh,
-    labelMat: dummyLabelMat,
-    frameWidth,
-    frameHeight,
-    worldNormal: computeWallNormal(side, theta),
-    worldCenter: group.position.clone(),
-    redrawLabel() {
-      drawReservedPassePartoutCanvas(matCanvas, slot.labelText);
-      matTex.needsUpdate = true;
-    },
-  };
-}
-
-/**
  * 构建左墙真实美术馆策展前言版面（45° 实木拼角框 + 无酸卡纸排版 + 顶框内沿投影 + NormalBlending 光追玻璃）
  */
 function buildCuratorialIntroFrame(theta, side, issue, maxAnisotropy, textures, { width = 2.08, aspect = 1.55, reflLamps = [], glassPlanar = null } = {}) {
@@ -3136,7 +2189,7 @@ function buildCuratorialIntroFrame(theta, side, issue, maxAnisotropy, textures, 
     ? createPlanarMirrorGlazingMaterial({
         planarTexture: glassPlanar.texture,
         planarMatrixUniform: glassPlanar.matrixUniform,
-        gain: 2.35,
+        gain: .23,
         arTint: [0.92, 1.03, 1.01],
       })
     : createRaytracedMuseumGlazingMaterial({
@@ -3177,8 +2230,9 @@ function buildCuratorialIntroFrame(theta, side, issue, maxAnisotropy, textures, 
  */
 function solveCameraPose(focusTheta, vw, vh) {
   const aspect = vw / Math.max(1, vh);
-  const isPortrait = aspect < 0.85;
-  const isShortLandscape = !isPortrait && vh <= 500;
+  const format = cameraFormat(vw, vh);
+  const isPortrait = format === 'tall';
+  const isShortLandscape = format === 'short';
   const centerR = ARCH.centerRadius;
 
   let lateralOffset;
@@ -3189,29 +2243,35 @@ function solveCameraPose(focusTheta, vw, vh) {
   let horizontalFov;
 
   if (isPortrait) {
-    lateralOffset = 0.55;
-    backDistance = 5.3;
-    yawDeg = -4.5;
-    pitchDeg = -2.0;
-    camY = 1.76;
-    horizontalFov = 54;
+    lateralOffset = 0.05;
+    backDistance = 5.84;
+    yawDeg = -2.12;
+    pitchDeg = 0.6;
+    camY = 1.63;
+    horizontalFov = 61;
   } else if (isShortLandscape) {
     lateralOffset = 0.0;
     backDistance = 5.35;
-    yawDeg = -5.0;
+    yawDeg = -2.35;
     pitchDeg = 0;
-    camY = 1.80;
-    horizontalFov = 76;
+    camY = 1.625;
+    horizontalFov = 70;
   } else {
     lateralOffset = 0.0;
-    backDistance = 5.3;
-    yawDeg = -6.0;
-    pitchDeg = 0;
-    camY = 1.80;
-    horizontalFov = 76;
+    backDistance = 5.74;
+    yawDeg = -2.30;
+    pitchDeg = 1.65;
+    camY = 1.625;
+    horizontalFov = 70;
   }
 
-  const camR = centerR + lateralOffset;
+  // A stabilised dolly line that bends slightly around the displays.
+  // All offsets are functions of distance, so stopping never snaps the lens.
+  const m = focusTheta * centerR;
+  const drift = .115*Math.sin(.26*m+.82)+.035*Math.sin(.63*m);
+  camY += .009*Math.sin(m*1.36+.1);
+  yawDeg += .93*Math.cos(.26*m+.82)-.44*Math.sin(.44*m);
+  const camR = centerR + lateralOffset + drift;
   const camTheta = focusTheta - backDistance / centerR;
 
   const cx = camR * Math.cos(camTheta);
@@ -3379,22 +2439,21 @@ function createPostPipeline(renderer) {
       }
 
       void main() {
-        // 物理能量守恒 4×4 区域辐射通量积分采样（彻底解决桌面端小角径射灯在 1/4 降采样时被跳过导致“零光晕锯齿亮盘”的根因！）
         vec3 sum = vec3(0.0);
-        for (int iy = 0; iy < 4; iy++) {
-          for (int ix = 0; ix < 4; ix++) {
-            vec2 off = vec2(float(ix) - 1.5, float(iy) - 1.5) * uSrcTexel;
+        for (int iy = 0; iy < 2; iy++) {
+          for (int ix = 0; ix < 2; ix++) {
+            vec2 off = vec2(float(ix) * 2. - 1., float(iy) * 2. - 1.) * uSrcTexel;
             sum += extractHdr(vUv + off);
           }
         }
-        gl_FragColor = vec4(sum * (1.0 / 16.0), 1.0);
+        gl_FragColor = vec4(sum * .25, 1.0);
       }
     `,
   });
   const brightScene = new THREE.Scene();
   brightScene.add(new THREE.Mesh(fsGeo, brightMat));
 
-  // 独立 1/4 分辨率 8 叶片光圈波动光学衍射通道（将每像素 168 次采样从全分辨率移至 1/4 分辨率，采样量降为 1/16，画面光学等价！）
+  // Low-energy eight-point flare from the highlight buffer.
   const diffMat = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
@@ -3429,13 +2488,8 @@ function createPostPipeline(renderer) {
             float fk = float(k);
             float dist = fk * 0.0056;
             float w = exp(-fk * 0.36) * axisGain;
-            float rS = texture2D(tBloomTight, clamp(vUv + dir * (dist * 1.12), vec2(0.0), vec2(1.0))).r
-                     + texture2D(tBloomTight, clamp(vUv - dir * (dist * 1.12), vec2(0.0), vec2(1.0))).r;
-            float gS = texture2D(tBloomTight, clamp(vUv + dir * (dist * 1.00), vec2(0.0), vec2(1.0))).g
-                     + texture2D(tBloomTight, clamp(vUv - dir * (dist * 1.00), vec2(0.0), vec2(1.0))).g;
-            float bS = texture2D(tBloomTight, clamp(vUv + dir * (dist * 0.86), vec2(0.0), vec2(1.0))).b
-                     + texture2D(tBloomTight, clamp(vUv - dir * (dist * 0.86), vec2(0.0), vec2(1.0))).b;
-            diffractionSum += vec3(rS, gS, bS) * w;
+            diffractionSum += (texture2D(tBloomTight, vUv + dir*dist).rgb
+                             + texture2D(tBloomTight, vUv - dir*dist).rgb) * w;
           }
         }
         gl_FragColor = vec4(diffractionSum, 1.0);
@@ -3445,15 +2499,61 @@ function createPostPipeline(renderer) {
   const diffScene = new THREE.Scene();
   diffScene.add(new THREE.Mesh(fsGeo, diffMat));
 
+  const aoMat = new THREE.ShaderMaterial({
+    depthTest:false,depthWrite:false,
+    uniforms:{tZ:{value:null},proj:{value:new THREE.Vector2()},px:{value:new THREE.Vector2()}},
+    vertexShader:blurMat.vertexShader,
+    fragmentShader:`
+      varying vec2 vUv;
+      uniform sampler2D tZ;
+      uniform vec2 px;
+      uniform vec2 proj;
+      vec3 unproject(vec2 uv){
+        float d=textureLod(tZ,uv,0.).r;
+        float z=(.12*130.)/(130.-d*129.88);
+        return vec3((2.*uv-1.)*proj,-1.)*z;
+      }
+      // View-space, bilateral contact occlusion for the undersides of fittings.
+      // Constant taps and metric radii keep the shadows stable during travel.
+      float contactOcclusion(vec2 uv, vec2 pixel){
+        vec3 p=unproject(uv);
+        if(p.z< -19.)return 1.;
+        vec3 r=unproject(uv+vec2(pixel.x,0.))-p;
+        vec3 l=p-unproject(uv-vec2(pixel.x,0.));
+        vec3 t=unproject(uv+vec2(0.,pixel.y))-p;
+        vec3 b=p-unproject(uv-vec2(0.,pixel.y));
+        vec3 norm=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(t.z)<abs(b.z)?t:b));
+        float occ=0.;
+        vec2 disk=vec2(1.,0.);
+        for(int i=0;i<16;i++){
+          float rad=.012+.0031*float(i*i);
+          vec2 q=uv+disk*rad/(-2.*proj*p.z);
+          vec3 v=unproject(q)-p;
+          float d=length(v);
+          occ+=max(0.,dot(norm,v)/max(.001,d)-.075)*(1.-smoothstep(.08,.63,d));
+          disk=mat2(-.73737,.67549,-.67549,-.73737)*disk;
+        }
+        return clamp(1.-occ*.139,.36,1.);
+      }
+
+      void main(){
+        gl_FragColor=vec4(contactOcclusion(vUv,px),0.,0.,1.);
+      }
+    `
+  });
+  const aoScene=new THREE.Scene();
+  aoScene.add(new THREE.Mesh(fsGeo,aoMat));
+
   const compositeMat = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
     uniforms: {
       tScene: { value: null },
+      tAO: { value: null },
       tBloomTight: { value: null },
       tBloomWide: { value: null },
       tDiffraction: { value: null },
-      uExposure: { value: 1.62 },
+      uExposure: { value: 1.47 },
       uResolution: { value: new THREE.Vector2(1440, 900) },
       uFocusMix: { value: 0.0 },
     },
@@ -3466,7 +2566,7 @@ function createPostPipeline(renderer) {
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
-      uniform sampler2D tScene;
+      uniform sampler2D tScene,tAO;
       uniform sampler2D tBloomTight;
       uniform sampler2D tBloomWide;
       uniform sampler2D tDiffraction;
@@ -3557,9 +2657,9 @@ function createPostPipeline(renderer) {
           vec3 along = 0.5 * (texture2D(tScene,uvLens+stepUV).rgb + texture2D(tScene,uvLens-stepUV).rgb);
           vec3 crossMean = 0.25 * (hN1+hN2+hN3+hN4);
           float edgeMix = smoothstep(0.29,0.82,contrast) * mix(0.64,0.24,uFocusMix);
-          hdr = mix(hdr,mix(along,crossMean,0.27),edgeMix);
+          hdr = mix(hdr,mix(along,crossMean,.27+.25*smoothstep(.85,1.6,hi)),edgeMix);
         }
-        float hdrPsfMix = smoothstep(1.35,4.5,hi) * 0.68;
+        float hdrPsfMix = smoothstep(.86,2.8,hi) * 0.72;
         if (hdrPsfMix > 0.005) {
           hdr = mix(hdr,(hdr*1.5+hN1+hN2+hN3+hN4)/5.5,hdrPsfMix);
         }
@@ -3579,13 +2679,14 @@ function createPostPipeline(renderer) {
           hdr = mix(hdr, (hdr * 1.5 + s1 + s2 + s3 + s4) / 5.5, psfMask);
         }
 
-        vec3 col = hdr + bloomTight * 0.30 + bloomWide * 0.13 + diffractionSum * (0.115 * (1.0 - uFocusMix * 0.85));
+        hdr*=mix(texture2D(tAO,uvLens).r,1.,uFocusMix*.65);
+        vec3 col = hdr + bloomTight * 0.104 + bloomWide * 0.036 + diffractionSum * (0.058 * (1.0 - uFocusMix * 0.85));
 
         // 物理 cos⁴ 镜头边角失光
         vec2 p = centered * 2.0;
         p.x *= aspect * 0.60;
         float r2 = dot(p, p);
-        float vigStrength = mix(0.16, 0.08, uFocusMix);
+        float vigStrength = mix(0.112, 0.06, uFocusMix);
         col *= pow(1.0 / (1.0 + r2 * vigStrength), 2.0);
 
         // 曝光与 AgX Punchy 建筑摄影冲印
@@ -3593,7 +2694,7 @@ function createPostPipeline(renderer) {
         vec3 srgb = agxTonemap(col);
         srgb = pow(max(srgb, vec3(0.0)), vec3(1.13));
         float satLuma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
-        srgb = clamp(mix(vec3(satLuma), srgb, 1.14), 0.0, 1.0);
+        srgb = clamp(mix(vec3(satLuma), srgb, 1.015), 0.0, 1.0);
 
         // 严格光子散粒噪声 + 真实黑电平微抬 + 深暗吊顶专属全画幅 ISO-1600 CMOS 拜耳读出噪点
         vec2 pix = floor(vUv * uResolution);
@@ -3603,7 +2704,7 @@ function createPostPipeline(renderer) {
         float deepShadow = pow(smoothstep(0.14, 0.002, lum), 1.15);
         float fineN = (hash12(pix + vec2(17.1, 31.7)) + hash12(pix + vec2(91.3, 13.9)) - 1.0);
         float medN = (hash12(coarsePix + vec2(53.4, 29.1)) - 0.5) * 1.05;
-        float lumaGrain = (fineN * 0.56 + medN * 0.44) * (0.0002 + 0.036 * shadowWeight + 0.018 * deepShadow);
+        float lumaGrain = (fineN * 0.56 + medN * 0.44) * (0.0002 + 0.029 * shadowWeight + 0.013 * deepShadow);
         float cR = (hash12(coarsePix + vec2(11.3, 71.9)) - 0.5) * (0.020 * shadowWeight + 0.028 * deepShadow);
         float cB = (hash12(coarsePix + vec2(83.7, 19.3)) - 0.5) * (0.022 * shadowWeight + 0.030 * deepShadow);
         srgb = srgb + vec3(0.0055 * deepShadow) + vec3(lumaGrain + cR, lumaGrain - (cR + cB) * 0.38, lumaGrain + cB);
@@ -3614,6 +2715,18 @@ function createPostPipeline(renderer) {
   });
   const compositeScene = new THREE.Scene();
   compositeScene.add(new THREE.Mesh(fsGeo, compositeMat));
+
+  const resolveMat=new THREE.ShaderMaterial({
+    depthTest:false,depthWrite:false,uniforms:{source:{value:null}},
+    vertexShader:blurMat.vertexShader,
+    fragmentShader:`
+      varying vec2 vUv;
+      uniform sampler2D source;
+      void main(){gl_FragColor=texture2D(source,vUv);}
+    `
+  });
+  const resolveScene=new THREE.Scene();
+  resolveScene.add(new THREE.Mesh(fsGeo,resolveMat));
 
   const isWebGL2 = renderer.capabilities.isWebGL2;
   const rtOpts = {
@@ -3630,9 +2743,8 @@ function createPostPipeline(renderer) {
   let bloomWideA = null;
   let bloomWideB = null;
   let diffractionRT = null;
-  let reflRT = null;
-  let reflBlurA = null;
-  let reflBlurB = null;
+  let aoRT = null;
+  let colourRT;
   let outerGlassRT = null;
   let innerGlassRT = null;
   let fullSize = { rw: 1440, rh: 900 };
@@ -3643,8 +2755,8 @@ function createPostPipeline(renderer) {
     const rh = Math.max(1, Math.round(h * dpr));
     fullSize = { rw, rh };
 
-    // 运动态动态分辨率上限 ~1.35M 像素（1440×900 满原生，高 DPI 2K/4K 屏在滑动/转场时锁死 60fps，停稳 95ms 后自动无缝补满血 4× MSAA 帧！）
-    const motionDpr = Math.min(dpr, Math.sqrt(1350000 / Math.max(1, w * h)));
+    // Keep film grain, shadow position and the radiometric response common to both targets.
+    const motionDpr = Math.min(dpr, Math.sqrt(1160000 / Math.max(1, w * h)));
     const mw = Math.max(1, Math.round(w * motionDpr));
     const mh = Math.max(1, Math.round(h * motionDpr));
     motionSize = { mw, mh };
@@ -3653,14 +2765,11 @@ function createPostPipeline(renderer) {
     const bh = Math.max(64, Math.round(mh * 0.25));
     const ww = Math.max(32, Math.round(mw * 0.125));
     const wh = Math.max(32, Math.round(mh * 0.125));
-    // 地面经柔和模糊与混凝土粗糙扰动，512×320 足够细腻且每帧填充开销仅占原版 1/3.7
-    const flW = Math.min(512, Math.max(256, Math.round(w * 0.38)));
-    const flH = Math.min(320, Math.max(192, Math.round(h * 0.38)));
     // 博物馆防眩镀膜玻璃仅 1%–13% 暗反射，448px 在斜角依然清晰且填充率降 5.2×
     const glW = Math.min(448, Math.max(256, Math.round(w * 0.34)));
     const glH = Math.min(448, Math.max(256, Math.round(h * 0.34)));
 
-    [sceneRT, motionSceneRT, bloomTightA, bloomTightB, bloomWideA, bloomWideB, diffractionRT, reflRT, reflBlurA, reflBlurB, outerGlassRT, innerGlassRT].forEach((rt) => rt?.dispose());
+    [sceneRT, motionSceneRT, bloomTightA, bloomTightB, bloomWideA, bloomWideB, diffractionRT, aoRT, colourRT, outerGlassRT, innerGlassRT].forEach((rt) => rt?.dispose());
 
     sceneRT = new THREE.WebGLRenderTarget(rw, rh, {
       ...rtOpts,
@@ -3668,30 +2777,33 @@ function createPostPipeline(renderer) {
       stencilBuffer: false,
       samples: isWebGL2 ? 4 : 0,
     });
+    sceneRT.depthTexture=new THREE.DepthTexture(rw,rh);
     motionSceneRT =
       mw < rw || mh < rh
         ? new THREE.WebGLRenderTarget(mw, mh, {
             ...rtOpts,
             depthBuffer: true,
             stencilBuffer: false,
-            samples: isWebGL2 ? 2 : 0,
+            samples: 0,
           })
         : sceneRT;
+    if(motionSceneRT!==sceneRT) motionSceneRT.depthTexture=new THREE.DepthTexture(mw,mh);
     bloomTightA = new THREE.WebGLRenderTarget(bw, bh, { ...rtOpts, depthBuffer: false });
     bloomTightB = new THREE.WebGLRenderTarget(bw, bh, { ...rtOpts, depthBuffer: false });
     bloomWideA = new THREE.WebGLRenderTarget(ww, wh, { ...rtOpts, depthBuffer: false });
     bloomWideB = new THREE.WebGLRenderTarget(ww, wh, { ...rtOpts, depthBuffer: false });
-    diffractionRT = new THREE.WebGLRenderTarget(bw, bh, { ...rtOpts, depthBuffer: false });
-    reflRT = new THREE.WebGLRenderTarget(flW, flH, { ...rtOpts, depthBuffer: true });
-    reflBlurA = new THREE.WebGLRenderTarget(flW, flH, { ...rtOpts, depthBuffer: false });
-    reflBlurB = new THREE.WebGLRenderTarget(flW, flH, { ...rtOpts, depthBuffer: false });
+    colourRT = new THREE.WebGLRenderTarget(mw,mh, {depthBuffer:false, stencilBuffer:false});
+    aoRT = new THREE.WebGLRenderTarget(bw*2, bh*2, {
+      format:THREE.RedFormat, type:THREE.UnsignedByteType, depthBuffer:false,
+      minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter
+    });
+    diffractionRT = new THREE.WebGLRenderTarget(ww, wh, { ...rtOpts, depthBuffer: false });
     outerGlassRT = new THREE.WebGLRenderTarget(glW, glH, { ...rtOpts, depthBuffer: true });
     innerGlassRT = new THREE.WebGLRenderTarget(glW, glH, { ...rtOpts, depthBuffer: true });
 
     diffMat.uniforms.uAspect.value = rw / Math.max(rh, 1);
     brightMat.uniforms.uSrcTexel.value.set(1 / rw, 1 / rh);
     return {
-      reflOutputTexture: reflBlurB.texture,
       outerGlassTexture: outerGlassRT.texture,
       innerGlassTexture: innerGlassRT.texture,
     };
@@ -3709,24 +2821,6 @@ function createPostPipeline(renderer) {
     blurMat.uniforms.uTexelStep.value.set(0, radiusScale / h);
     renderer.setRenderTarget(dstRT);
     renderer.render(blurScene, fsCam);
-  }
-
-  function renderPlanarReflection(scene, reflCamera, floorMesh, clipPlane, fastMotion = false) {
-    if (!reflRT) return;
-    floorMesh.visible = false;
-    renderer.clippingPlanes = [clipPlane];
-    renderer.setRenderTarget(reflRT);
-    renderer.clear();
-    renderer.render(scene, reflCamera);
-    renderer.clippingPlanes = [];
-    floorMesh.visible = true;
-
-    if (fastMotion) {
-      blurPass(reflRT, reflBlurA, reflBlurB, 1.38);
-    } else {
-      blurPass(reflRT, reflBlurA, reflBlurB, 0.84);
-      blurPass(reflBlurB, reflBlurA, reflBlurB, 1.32);
-    }
   }
 
   function renderGlassMirror(scene, mirrorCamera, hideObj, clipPlane, which) {
@@ -3752,6 +2846,14 @@ function createPostPipeline(renderer) {
     renderer.clear();
     renderer.render(scene, camera);
 
+    // Evaluate contact shadows once per 2x2 neighbourhood. The same
+    // occlusion target is used while travelling and at rest.
+    aoMat.uniforms.tZ.value = activeRT.depthTexture;
+    aoMat.uniforms.proj.value.set(1/camera.projectionMatrix.elements[0],1/camera.projectionMatrix.elements[5]);
+    aoMat.uniforms.px.value.set(1/srcW,1/srcH);
+    renderer.setRenderTarget(aoRT);
+    renderer.render(aoScene,fsCam);
+
     brightMat.uniforms.tInput.value = activeRT.texture;
     brightMat.uniforms.uSrcTexel.value.set(1 / srcW, 1 / srcH);
     renderer.setRenderTarget(bloomTightA);
@@ -3763,38 +2865,37 @@ function createPostPipeline(renderer) {
     renderer.render(diffScene, fsCam);
 
     blurPass(bloomTightA, bloomWideB, bloomWideA, 1.60);
-    if (!fastMotion) {
-      blurPass(bloomWideA, bloomWideB, bloomWideA, 2.40);
-    }
+    blurPass(bloomWideA, bloomWideB, bloomWideA, 2.40);
 
     // Offsets must follow the actual source buffer when the camera is moving.
     compositeMat.uniforms.uResolution.value.set(srcW, srcH);
     compositeMat.uniforms.tScene.value = activeRT.texture;
+    compositeMat.uniforms.tAO.value = aoRT.texture;
     compositeMat.uniforms.tBloomTight.value = bloomTightA.texture;
     compositeMat.uniforms.tBloomWide.value = bloomWideA.texture;
     compositeMat.uniforms.tDiffraction.value = diffractionRT.texture;
     compositeMat.uniforms.uFocusMix.value = focusMix;
-    renderer.setRenderTarget(null);
+    const upscale = activeRT!==sceneRT;
+    renderer.setRenderTarget(upscale ? colourRT : null);
     renderer.render(compositeScene, fsCam);
+    if(upscale){
+      resolveMat.uniforms.source.value=colourRT.texture;
+      renderer.setRenderTarget(null);
+      renderer.render(resolveScene,fsCam);
+    }
   }
 
   return {
     resize,
-    renderPlanarReflection,
+    prepare() {
+      return Promise.all([aoScene, brightScene, blurScene, diffScene, compositeScene, resolveScene]
+        .map(pass => renderer.compileAsync(pass, fsCam)));
+    },
     renderGlassMirror,
     renderMainWithPost,
-    getReflTexture: () => reflBlurB?.texture || null,
     getOuterGlassTexture: () => outerGlassRT?.texture || null,
     getInnerGlassTexture: () => innerGlassRT?.texture || null,
   };
-}
-
-function showFallback() {
-  document.documentElement.classList.add('is-fallback');
-  const stage = document.getElementById('galleryStage');
-  const fallback = document.getElementById('fallbackView');
-  if (stage) stage.hidden = true;
-  if (fallback) fallback.hidden = false;
 }
 
 // Suspended opal glass. Instance the repeating fittings so a run of lamps
@@ -3808,11 +2909,9 @@ function addPendants(scene) {
       .setPosition(r * Math.cos(theta), height, -r * Math.sin(theta)).clone());
   }
   const sizes = [
-    [-0.54, 3.76, 0.256, 0.205],
-    [ 0.03, 3.29, 0.360, 0.255],
-    [ 0.56, 4.12, 0.185, 0.150],
+    [0, 3.92, 0.305, 0.194],
   ];
-  for (const arc of [19.2, 28.8, 38.4]) {
+  for (const arc of [1.6, 14.4, 59.2, 72.0, 84.8]) {
     const theta = arc / ARCH.centerRadius;
     for (const [cross, y, radius, rise] of sizes) {
       const top = y + rise;
@@ -3866,7 +2965,7 @@ function addPendants(scene) {
          (1.0 - smoothstep(0.22,0.42,abs(reflected.x + 0.33 * reflected.z)));
        float glint = pow(max(0.0,dot(reflected, normalize(vec3(0.68,0.52,0.51)))),42.0);
        float lampCore = exp(-1.7 * pow(abs(p.y - 0.08),2.0)) * pow(ndv,0.88);
-       vec3 lit = vec3(0.36,0.20,0.086) + vec3(1.85,1.21,0.58) * lampCore;
+       vec3 lit = vec3(0.36,0.20,0.086) + vec3(3.1,2.26,1.46) * lampCore;
        vec3 unlit = vec3(0.70,0.625,0.495) * (0.70 + 0.38 * N.y + 0.10 * N.x);
        vec3 milk = mix(lit,unlit,uDay) * (1.0 + 0.105 * flute * cos(phi));
        milk *= (1.0 - 0.63 * collar) * (1.0 - 0.62 * foot) * (1.0 - 0.44 * rim);
@@ -3879,16 +2978,12 @@ function addPendants(scene) {
   batch(shades, new THREE.SphereGeometry(1, 64, 40), opal);
 }
 
-function initGallery() {
+export function initGallery({guide, connectGuide, destination, initialT, endPreview, showFallback, SESSION_STATE_KEY}) {
   const stageEl = document.getElementById('galleryStage');
   const canvasWrap = document.getElementById('canvasWrap');
   if (!stageEl || !canvasWrap) return;
 
   const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get('fallback') === '1') {
-    showFallback();
-    return;
-  }
 
   let renderer;
   try {
@@ -3921,17 +3016,17 @@ function initGallery() {
   scene.background = new THREE.Color(0x090a0d);
   // 极克制的大气衰减（杜绝远端弧廊坠入游戏黑雾盲区！）
   scene.fog = new THREE.FogExp2(0x090a0d, 0.0038);
-  const still = canvasWrap.querySelector('.gallery-still');
   let revealed = false;
+  let afterReveal = null;
   function revealScene() {
-    if (revealed) return;
+    if (revealed || !pipelineWarmedUp) return;
     revealed = true;
-    needsRender = true;
-    still?.classList.add('ready');
-    setTimeout(() => still?.remove(), 500);
+    endPreview();
+    afterReveal?.();
+    afterReveal = null;
   }
   // 发起传输后再同步构建环境贴图与反射目标。
-  const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 16);
+  const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
   const textureLoader = new THREE.TextureLoader();
   let needsRender = true;
   let posterTexReady = false;
@@ -3939,14 +3034,11 @@ function initGallery() {
   const textures = loadGalleryTextures(textureLoader, maxAnisotropy, () => {
     if (revealed) needsRender = true;
     scheduleWarmUpIfReady();
-  });
+  }, ISSUES.length > 1);
   scene.environment = createGalleryEnvironment(renderer);
 
   const camera = new THREE.PerspectiveCamera(52, 1, 0.12, 130);
-  const reflCamera = new THREE.PerspectiveCamera(52, 1, 0.12, 130);
   const mirrorCamera = new THREE.PerspectiveCamera(52, 1, 0.12, 130);
-  const floorClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.015);
-  const reflMatrixUniform = { value: new THREE.Matrix4() };
   const outerGlassMatrixUniform = { value: new THREE.Matrix4() };
   const innerGlassMatrixUniform = { value: new THREE.Matrix4() };
 
@@ -3955,49 +3047,22 @@ function initGallery() {
     w: Math.max(1, Math.round(stageEl.getBoundingClientRect().width || window.innerWidth)),
     h: Math.max(1, Math.round(stageEl.getBoundingClientRect().height || window.innerHeight)),
   };
-  const { reflOutputTexture, outerGlassTexture, innerGlassTexture } = post.resize(
+  const { outerGlassTexture, innerGlassTexture } = post.resize(
     initSize.w,
     initSize.h,
     Math.min(window.devicePixelRatio || 1, 2)
   );
 
-  // 展位角度规划（严格冻结基线）
-  const slotStep = ARCH.slotSpacing / ARCH.centerRadius;
-  const reservedStep = ARCH.reservedSpacing / ARCH.centerRadius;
-  const slotStartRad = ARCH.slotStartDeg * DEG;
-
-  const issueAngles = ISSUES.map((_, idx) => slotStartRad + idx * slotStep);
-  const issueSides = ISSUES.map((_, idx) => (idx % 2 === 0 ? 'outer' : 'inner'));
-  const lastIssueAngle = issueAngles.at(-1);
-
-  const reservedAngles = RESERVED_SLOTS.map((_, idx) =>
-    lastIssueAngle + reservedStep + idx * slotStep
-  );
-  const reservedSides = RESERVED_SLOTS.map((_, idx) => {
-    if (ISSUES.length === 1 && idx === 0) return 'outer';
-    return (ISSUES.length + idx) % 2 === 0 ? 'outer' : 'inner';
-  });
-
-  const stopAngles = issueAngles.concat(reservedAngles.slice(0, 1));
-  const lastExhibitAngle = reservedAngles.at(-1) ?? lastIssueAngle;
-  const thetaMax = Math.max(ARCH.thetaMax, lastExhibitAngle + 75 * DEG);
-
-  const innerArchSpecs = [
-    { theta: slotStartRad + 0.56 * slotStep, width: 2.08, aspect: 1.55 },
-  ];
-
-  // 实体天花板轨道灯具排布（严格只点亮对应真实展品的博物馆射灯；未布展深廊仅保留哑光熄灭备用灯头，彻底消灭空墙孤光斑与远端亮灯黑墙矛盾！）
+  const slotStep = spacing / ARCH.centerRadius;
+  const stopAngles = stations.map(s => s.arc / ARCH.centerRadius);
+  const issueStops = ISSUES.map(issue => stations.find(s => s.id === issue.id));
+  const issueAngles = issueStops.map(s => stopAngles[s.index]);
+  const issueSides = issueStops.map(s => s.side);
+  const thetaMax = ARCH.thetaMax;
+  const innerArchSpecs = [{ theta: issueAngles[0], width: 2.08, aspect: 1.55 }];
   const lampPositions = [
-    { side: 'outer', theta: issueAngles[0] - 1.05 * slotStep, aimY: 2.10, lensGlow: 0.48, isLit: true },
-    { side: 'outer', theta: issueAngles[0] - 0.022, aimY: 2.24, aimOffsetTheta: 0.006, lensGlow: 1.00, isLit: true },
-    { side: 'outer', theta: issueAngles[0] + 0.022, aimY: 2.28, aimOffsetTheta: -0.006, lensGlow: 0.95, isLit: true },
-    { side: 'outer', theta: reservedAngles[0] - 0.004, aimY: 2.22, aimOffsetTheta: 0.002, lensGlow: 0.72, isLit: true },
-    { side: 'outer', theta: reservedAngles[0] + 1.85 * slotStep, aimY: 2.15, isLit: false },
-    { side: 'outer', theta: reservedAngles[0] + 3.45 * slotStep, aimY: 2.15, isLit: false },
-    { side: 'inner', theta: slotStartRad - 0.85 * slotStep, aimY: 2.12, lensGlow: 0.45, isLit: true },
-    { side: 'inner', theta: slotStartRad + 0.56 * slotStep, aimY: 2.22, lensGlow: 0.72, isLit: true },
-    { side: 'inner', theta: slotStartRad + 2.15 * slotStep, aimY: 2.14, isLit: false },
-    { side: 'inner', theta: slotStartRad + 3.65 * slotStep, aimY: 2.14, isLit: false },
+    ...stations.map(s => ({ side:s.side, theta:stopAngles[s.index], aimY:2.3, lensGlow:.74 })),
+    {side:'inner', theta:issueAngles[0], aimY:2.24, lensGlow:.74},
   ];
 
   // 提取全部真实点亮射灯的 3D 位置与照射方向（供地面 GGX 顶灯长条高光反射与辅助玻璃光追使用！）
@@ -4009,17 +3074,20 @@ function initGallery() {
     const tgt = new THREE.Vector3(wr * Math.cos(tTh), cfg.aimY ?? ARCH.frameCenterY, -wr * Math.sin(tTh));
     return { pos, dir: tgt.sub(pos).normalize(), glow: clamp(cfg.lensGlow ?? 0.6, 0.2, 1.0) };
   }
-  // 严格只对画面内可见的 4 盏真实展品射灯补充细微解析 GGX 高光（彻底消除镜头外上方顶灯在空黑吊顶正下方制造“孤立错位白光斑”的物理矛盾！）
-  const allLitFloorLamps = lampPositions
-    .filter((cfg) => cfg.isLit !== false && cfg.theta >= issueAngles[0] - 0.04)
-    .slice(0, 6)
-    .map(mapLampSpec);
-  const outerGlassReflLamps = lampPositions.filter((cfg) => cfg.side === 'inner' && cfg.isLit !== false).slice(0, 4).map(mapLampSpec);
-  const innerGlassReflLamps = lampPositions.filter((cfg) => cfg.side === 'outer' && cfg.isLit !== false).slice(0, 4).map(mapLampSpec);
+  const allLitFloorLamps = lampPositions.map(cfg => ({
+    ...mapLampSpec(cfg), arc: cfg.theta * ARCH.centerRadius, side: cfg.side
+  }));
+  const aroundBauhaus = [...allLitFloorLamps].sort((a,b) =>
+    Math.abs(a.arc - issueStops[0].arc) - Math.abs(b.arc - issueStops[0].arc));
+  const outerGlassReflLamps = aroundBauhaus.filter(l => l.side === 'inner').slice(0,4);
+  const innerGlassReflLamps = aroundBauhaus.filter(l => l.side === 'outer').slice(0,4);
 
   // 为 3D 实体构件提供与烘焙色温一致的精简实时光照
-  const hemiLight = new THREE.HemisphereLight(0x8e98a6, 0x262628, 0.58);
+  const hemiLight = new THREE.HemisphereLight(0xffefde, 0xb39a87, 1.03);
   scene.add(hemiLight);
+  const key = new THREE.DirectionalLight(0xffe1b5, 1.02);
+  key.position.set(3, 8, 4);
+  scene.add(key);
 
   function addAccentSpotForObject(side, theta, intensity, aimY = ARCH.frameCenterY) {
     const tr = side === 'outer' ? TRACK_R_OUTER : TRACK_R_INNER;
@@ -4034,75 +3102,41 @@ function initGallery() {
 
   addAccentSpotForObject('outer', issueAngles[0] - 0.022, 34, ARCH.frameCenterY + 0.22);
   addAccentSpotForObject('outer', issueAngles[0] + 0.022, 30, ARCH.frameCenterY + 0.22);
-  addAccentSpotForObject('outer', reservedAngles[0], 20, ARCH.frameCenterY + 0.16);
+
   addAccentSpotForObject('inner', innerArchSpecs[0].theta, 18, ARCH.frameCenterY + 0.16);
 
-  const plaqueW0 = 1.12;
-  const plaqueH0 = plaqueW0 * (240 / 1280);
-  const plaqueWorldY0 = ARCH.frameCenterY - FRAME_H * 0.5 - 0.145 - plaqueH0 * 0.5;
-  // 严格按 7.6cm 口径真实 ERCO 博物馆射灯几何投影收紧半影（与重烘焙 4K 离线光贴图严格同口径！）
-  const outerShadowCasters = [
-    { theta: issueAngles[0], centerY: ARCH.frameCenterY, halfW: FRAME_W * 0.5, halfH: FRAME_H * 0.5, standoff: 0.042, dropY: 0.070, penumbra: 0.013, strength: 0.68 },
-    { theta: issueAngles[0], centerY: plaqueWorldY0, halfW: plaqueW0 * 0.5, halfH: plaqueH0 * 0.5, standoff: 0.012, dropY: 0.018, penumbra: 0.008, strength: 0.50 },
-    { theta: reservedAngles[0], centerY: ARCH.frameCenterY, halfW: (2.55 + 0.080) * 0.5, halfH: (2.55 * 9 / 16 + 0.080) * 0.5, standoff: 0.030, dropY: 0.046, penumbra: 0.011, strength: 0.64 },
-  ];
-  const innerShadowCasters = innerArchSpecs.map((s) => ({
-    theta: s.theta,
-    centerY: ARCH.frameCenterY,
-    halfW: (s.width + 0.076) * 0.5,
-    halfH: (s.width / s.aspect + 0.076) * 0.5,
-    standoff: 0.030,
-    dropY: 0.044,
-    penumbra: 0.011,
-    strength: 0.64,
-  }));
-
-  // 1. 外弧墙（右墙——大尺度无平铺 2.85m/tile 搭配双尺度锐阈值混合，彻底零周期重复且清晰锐利！）
-  const outerWallMat = createWallPBRMaterial({
-    side: 'outer',
-    radius: ARCH.outerRadius,
-    textures,
-    shadowCasters: outerShadowCasters,
-  });
+  const outerWallMat = shell('outer',textures,daylight,stations,passages,skylightGLSL);
   const outerWallMesh = new THREE.Mesh(
     buildCurvedWallGeometry(ARCH.outerRadius, ARCH.wallHeight, ARCH.thetaMin, thetaMax, ARCH.arcSegments, true, 2.85),
     outerWallMat
   );
   outerWallMesh.userData = { wallSide: 'outer' };
+  outerWallMesh.renderOrder = 8;
   scene.add(outerWallMesh);
 
   // 2. 内弧墙（左墙）
-  const innerWallMat = createWallPBRMaterial({
-    side: 'inner',
-    radius: ARCH.innerRadius,
-    textures,
-    shadowCasters: innerShadowCasters,
-  });
+  const innerWallMat = shell('inner',textures,daylight,stations,passages,skylightGLSL);
   const innerWallMesh = new THREE.Mesh(
     buildCurvedWallGeometry(ARCH.innerRadius, ARCH.wallHeight, ARCH.thetaMin, thetaMax, ARCH.arcSegments, false, 2.85),
     innerWallMat
   );
   innerWallMesh.userData = { wallSide: 'inner' };
+  innerWallMesh.renderOrder = 8;
   scene.add(innerWallMesh);
 
-  // 3. 细磨浇筑混凝土地面（大尺度 2.25m/tile + 41° 双层无平铺混合 + 真实分块沉降折角反射！）
-  const floorMat = createFloorPBRMaterial({
-    textures,
-    reflectionTexture: reflOutputTexture,
-    reflectionMatrixUniform: reflMatrixUniform,
-    litLamps: allLitFloorLamps,
-  });
+  const floorMat = shell('floor',textures,daylight,stations,passages,skylightGLSL);
   const floorMesh = new THREE.Mesh(
     buildCurvedRingGeometry(ARCH.innerRadius - 0.15, ARCH.outerRadius + 0.15, 0, ARCH.thetaMin, thetaMax, ARCH.arcSegments, true, 2.25),
     floorMat
   );
   floorMesh.userData = { wallSide: 'floor' };
+  floorMesh.renderOrder = 8;
   scene.add(floorMesh);
 
   // 4. 嵌入式双灯槽声学吊顶 + HDR 光学轨道射灯 + 建筑机电细节 + 远端弯道下一展厅天光门洞（为深廊与画框玻璃提供真实建筑远景倒影！）
   addPendants(scene);
   const ceilingMat = createCeilingPBRMaterial(textures);
-  const { updateLampGlare } = buildRecessedCeilingAndFixtures(
+  const { updateLampGlare, followLamps } = buildRecessedCeilingAndFixtures(
     scene,
     ARCH.thetaMin,
     thetaMax,
@@ -4110,62 +3144,9 @@ function initGallery() {
     lampPositions
   );
 
-  // 弯道深处（theta ≈ 61.5°）真实的下一展厅自然采光门洞结构（带室内暖灰墙面、深色地面与顶光渐变层次，绝非死白方块！）
-  const portalCanvas = document.createElement('canvas');
-  portalCanvas.width = 256;
-  portalCanvas.height = 512;
-  const pCtx = portalCanvas.getContext('2d');
-  // 模拟相邻明亮美术馆展厅的真实上下墙地透视渐变（顶部柔和天光石膏墙 -> 中部浅灰展墙 -> 底部较深水磨石地面）
-  const roomGrad = pCtx.createLinearGradient(0, 0, 0, 512);
-  roomGrad.addColorStop(0.0, '#b8b0a4');
-  roomGrad.addColorStop(0.18, '#cfc7ba');
-  roomGrad.addColorStop(0.60, '#b5ada0');
-  roomGrad.addColorStop(0.82, '#5a564f');
-  roomGrad.addColorStop(1.0, '#363430');
-  pCtx.fillStyle = roomGrad;
-  pCtx.fillRect(0, 0, 256, 512);
-  // 门洞左右墙厚度暗角渐变
-  const sideGrad = pCtx.createLinearGradient(0, 0, 256, 0);
-  sideGrad.addColorStop(0.0, 'rgba(18, 17, 16, 0.55)');
-  sideGrad.addColorStop(0.14, 'rgba(18, 17, 16, 0.0)');
-  sideGrad.addColorStop(0.86, 'rgba(18, 17, 16, 0.0)');
-  sideGrad.addColorStop(1.0, 'rgba(18, 17, 16, 0.45)');
-  pCtx.fillStyle = sideGrad;
-  pCtx.fillRect(0, 0, 256, 512);
-  // 远端展厅微弱踢脚线水平分隔线
-  pCtx.fillStyle = 'rgba(32, 30, 28, 0.55)';
-  pCtx.fillRect(0, 424, 256, 5);
-  const portalTex = new THREE.CanvasTexture(portalCanvas);
-  portalTex.colorSpace = THREE.SRGBColorSpace;
-
-  const portalTheta = 61.5 * DEG;
-  const portalGroup = new THREE.Group();
-  const portalR = ARCH.centerRadius - 0.15;
-  portalGroup.position.set(portalR * Math.cos(portalTheta), 2.25, -portalR * Math.sin(portalTheta));
-  portalGroup.rotation.y = portalTheta;
-  const portalGlowMat = new THREE.MeshBasicMaterial({
-    map: portalTex,
-    color: new THREE.Color(2.25, 2.18, 2.08),
-    side: THREE.DoubleSide,
-  });
-  const portalFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1b1f,
-    roughness: 0.72,
-    metalness: 0.25,
-  });
-  const portalLightPane = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 4.45), portalGlowMat);
-  const portalJambL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.55, 0.24), portalFrameMat);
-  portalJambL.position.set(-1.36, 0, 0);
-  const portalJambR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.55, 0.24), portalFrameMat);
-  portalJambR.position.set(1.36, 0, 0);
-  const portalHeader = new THREE.Mesh(new THREE.BoxGeometry(2.88, 0.16, 0.24), portalFrameMat);
-  portalHeader.position.set(0, 2.24, 0);
-  portalGroup.add(portalLightPane, portalJambL, portalJambR, portalHeader);
-  scene.add(portalGroup);
-
-  // 5. 挂载已刊作品、博物馆卡纸预留展位与左墙真实策展前言版面
+  // 主展台、馆内习作和第一期前言共用一个实景查看层。
   const issueExhibits = [];
-  const reservedExhibits = [];
+  const wings = installWings(scene, ARCH, maxAnisotropy, daylight, textures);
   const archBays = [];
   const interactiveMeshes = [];
   const wallRayTargets = [outerWallMesh, innerWallMesh];
@@ -4192,19 +3173,16 @@ function initGallery() {
     wallRayTargets.push(exhibit.hitMesh);
   });
 
-  RESERVED_SLOTS.forEach((slot, idx) => {
-    const exhibit = buildReservedExhibit(
-      slot,
-      reservedAngles[idx],
-      reservedSides[idx],
-      maxAnisotropy,
-      textures,
-      reservedSides[idx] === 'outer' ? outerGlassReflLamps : innerGlassReflLamps
-    );
-    scene.add(exhibit.group);
-    reservedExhibits.push(exhibit);
-    wallRayTargets.push(exhibit.backplateMesh);
-  });
+  // Published works retain their original indices for the issue and glass passes.
+  const exhibits = [...issueExhibits, ...wings.studies];
+  const entries = exhibits.map(ex => ex.issue);
+  // Published issues come first in exhibits, but browsing always follows the walls.
+  const stationById = new Map(stations.map(s => [s.id, s]));
+  const entryByStop = stations.map(s => entries.findIndex(e => e.id === s.id));
+  for (const ex of wings.studies) {
+    interactiveMeshes.push(ex.hitMesh);
+    wallRayTargets.push(ex.hitMesh);
+  }
 
   innerArchSpecs.forEach((spec, idx) => {
     const bay = buildCuratorialIntroFrame(spec.theta, 'inner', ISSUES[0], maxAnisotropy, textures, {
@@ -4221,7 +3199,7 @@ function initGallery() {
     document.fonts.ready.then(() => {
       const compact = lastViewport.w / Math.max(1, lastViewport.h) < 0.85;
       issueExhibits.forEach((ex) => ex.redrawPlaque(compact));
-      reservedExhibits.forEach((ex) => ex.redrawLabel());
+
       archBays.forEach((b) => b.redrawPanel?.());
       needsRender = true;
     });
@@ -4229,26 +3207,20 @@ function initGallery() {
 
   // UI 引用
   const brandLink = document.getElementById('brandHome');
-  const hudHintEl = document.getElementById('hudHint');
   const issueA11yBtn = document.getElementById('issueA11yBtn');
 
   const viewerEl = document.getElementById('artworkViewer');
   const viewerStage = document.getElementById('viewerScrollArea');
+  const viewerPrev = document.getElementById('viewerPrev');
+  const viewerNext = document.getElementById('viewerNext');
   const viewerTopbar = viewerEl?.querySelector('.viewer-topbar');
   const viewerDock = viewerEl?.querySelector('.viewer-dock');
   const viewerCloseBtn = document.getElementById('viewerClose');
   const viewerIndexEl = document.getElementById('viewerIndex');
-  const viewerMetaEl = document.getElementById('viewerMeta');
   const viewerTitleEl = document.getElementById('viewerTitle');
-  const viewerWorkEl = document.getElementById('viewerWork');
-  const viewerLedeEl = document.getElementById('viewerLede');
   const viewerCtaEl = document.getElementById('viewerCta');
   const issueTransitionLayerEl = document.getElementById('issueTransitionLayer');
   const issueAppShellEl = document.getElementById('issueAppShell');
-
-  if (issueA11yBtn && ISSUES[0]) {
-    issueA11yBtn.setAttribute('aria-label', `查看第 1 期：${ISSUES[0].theme}（${ISSUES[0].posterTitle}）`);
-  }
 
   const MAX_STOP = stopAngles.length - 1;
   const reduceMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -4257,17 +3229,7 @@ function initGallery() {
     prefersReducedMotion = e.matches;
   });
 
-  let initialT = 0;
-  try {
-    const savedRaw = sessionStorage.getItem(SESSION_STATE_KEY);
-    if (savedRaw) {
-      const saved = JSON.parse(savedRaw);
-      if (typeof saved.currentT === 'number' && Number.isFinite(saved.currentT)) {
-        initialT = clamp(saved.currentT, 0, MAX_STOP);
-      }
-    }
-  } catch (_) {}
-
+  let linkedStation = destination?.code;
   let currentT = initialT;
   let targetT = initialT;
   let hoveredIssueId = null;
@@ -4310,8 +3272,9 @@ function initGallery() {
 
   function computeExhibitViewPose(exhibit, vw, vh) {
     const aspect = vw / Math.max(1, vh);
-    const isPortrait = aspect < 0.85;
-    const isShortLandscape = !isPortrait && vh <= 500;
+    const format = cameraFormat(vw, vh);
+    const isPortrait = format === 'tall';
+    const isShortLandscape = format === 'short';
 
     const topBarH = viewerTopbar ? Math.max(48, viewerTopbar.getBoundingClientRect().height || 60) : (isShortLandscape ? 48 : 60);
     const dockH = viewerDock
@@ -4335,10 +3298,9 @@ function initGallery() {
     exhibit.posterMesh.getWorldPosition(posterWorldPos);
     const posterR = Math.hypot(posterWorldPos.x, posterWorldPos.z);
 
-    const maxSafeDist =
-      exhibit.side === 'outer'
-        ? Math.max(2.1, posterR - (ARCH.innerRadius + 0.44))
-        : Math.max(2.1, ARCH.outerRadius - 0.44 - posterR);
+    const maxSafeDist = exhibit.side === 'outer'
+      ? Math.max(2.1, posterR - (ARCH.innerRadius + .84))
+      : Math.max(2.1, ARCH.outerRadius - .84 - posterR);
 
     const reqDistW = (exhibit.frameWidth / ((availW / vw) * fillW)) / (2 * Math.tan(targetHFov * DEG * 0.5));
     const reqDistH = (exhibit.frameHeight / ((availH / vh) * fillH)) / (2 * Math.tan(targetVFov * DEG * 0.5));
@@ -4350,7 +3312,7 @@ function initGallery() {
         (exhibit.frameHeight / ((availH / vh) * fillH)) / (2 * viewDist),
         (exhibit.frameWidth / ((availW / vw) * fillW)) / (2 * viewDist * aspect)
       );
-      targetVFov = clamp((2 * Math.atan(needTanV)) / DEG, 34, 82);
+      targetVFov = clamp((2 * Math.atan(needTanV)) / DEG, 34, isPortrait ? 124 : 82);
     }
 
     const endR = exhibit.side === 'outer' ? posterR - viewDist : posterR + viewDist;
@@ -4382,17 +3344,24 @@ function initGallery() {
 
   function syncPlaqueVisibility(alpha) {
     if (issueExhibits[0]) issueExhibits[0].setPlaqueOpacity(alpha);
-    if (outerWallMat.userData?.uniforms?.uPlaqueShadowFade) {
-      outerWallMat.userData.uniforms.uPlaqueShadowFade.value = clamp(alpha, 0, 1);
-    }
+
+  }
+
+  function aimAtExhibit(w, h) {
+    const pose = computeExhibitViewPose(gaze.exhibit, w, h);
+    gaze.endR = pose.endR;
+    gaze.endTheta = pose.endTheta;
+    gaze.endY = pose.endY;
+    gaze.endQuat.copy(pose.endQuat);
+    gaze.endVFov = pose.endVFov;
   }
 
   function applyGazeTransition(p) {
     if (!gaze.exhibit) return;
     const t = clamp(p, 0, 1);
-    const posT = easeInOutCubic(t);
-    const rotT = 0.34 * smoothstep(0, 1, t) + 0.66 * easeInOutCubic(t);
-    const fovT = easeInOutCubic(t);
+    const posT = smoothstep(0,1,t);
+    const rotT = smoothstep(0,1,t);
+    const fovT = smoothstep(0,1,t);
 
     const r = lerp(gaze.startR, gaze.endR, posT);
     const theta = lerp(gaze.startTheta, gaze.endTheta, posT);
@@ -4451,28 +3420,24 @@ function initGallery() {
     clearTimeout(quietTimer);
     if (!canHideHud.matches || isViewerActive()) return;
     quietTimer = setTimeout(() => {
-      if (stageEl.querySelector('.hud-brand:hover, .light-mode:hover, :focus-visible')) return;
-      hudHintEl.classList.add('is-read');
+      if (stageEl.querySelector('.hud-top :hover, .hud-top :focus-visible, .playing, dialog[open]')) return;
       stageEl.classList.add('is-quiet');
     }, 5600);
   }
   function beginRoam() {
-    hudHintEl.classList.add('is-read');
     wakeHud();
   }
   for (const event of ['pointermove', 'pointerdown', 'focusin', 'focusout']) {
     stageEl.addEventListener(event, wakeHud, { passive: true });
   }
   canHideHud.addEventListener('change', wakeHud);
-  let showHint = initialT === 0 && !urlParams.has('issue');
-  try { showHint &&= !sessionStorage.getItem('galleryHintSeen'); } catch {}
-  if (showHint) {
-    hudHintEl.hidden = false;
-    try { sessionStorage.setItem('galleryHintSeen', '1'); } catch {}
-    setTimeout(() => hudHintEl.classList.add('is-read'), 3600);
+
+  function travelScale(t) {
+    return passages.some(p => t >= p.after-.04 && t <= p.after+1.04) ? .45 : 1;
   }
 
   function setTravelTarget(value, immediate = false) {
+    afterReveal = null;
     if (value !== targetT) beginRoam();
     targetT = clamp(value, 0, MAX_STOP);
     if (immediate) {
@@ -4482,22 +3447,26 @@ function initGallery() {
     needsRender = true;
   }
 
-  function goToStop(stopIdx) {
+  function goToStop(stopIdx, tourMs = 0) {
     if (isViewerActive()) return;
+    afterReveal = null;
     beginRoam();
     const clamped = clamp(stopIdx, 0, MAX_STOP);
     targetT = clamped;
 
-    if (prefersReducedMotion || Math.abs(clamped - currentT) < 0.001) {
+    if (!revealed || prefersReducedMotion || Math.abs(clamped - currentT) < 0.001 || (!tourMs && Math.abs(clamped - currentT) > 2.5)) {
       cancelNavAnim();
       currentT = clamped;
+      persistGalleryState(false);
       needsRender = true;
       return;
     }
 
     const dist = Math.abs(clamped - currentT);
-    const durationMs = clamp(760 + dist * 460, 720, 1340);
+    const crosses = passages.some(p => Math.min(clamped,currentT)<=p.after && Math.max(clamped,currentT)>=p.after+1);
+    const durationMs = tourMs || (crosses ? 4850 : clamp(840 + dist * 810, 720, 2750));
     navAnim = {
+      demo: tourMs > 0,
       startT: currentT,
       endT: clamped,
       startTime: performance.now(),
@@ -4507,7 +3476,6 @@ function initGallery() {
   }
 
   function stepToStop(direction) {
-    revealScene();
     const eps = 0.02;
     const base = navAnim ? navAnim.endT : targetT;
     const stopIdx =
@@ -4517,9 +3485,6 @@ function initGallery() {
     goToStop(stopIdx);
   }
 
-  function formatTwoDigits(n) {
-    return String(n).padStart(2, '0');
-  }
 
   function persistGalleryState(isViewing) {
     try {
@@ -4527,7 +3492,7 @@ function initGallery() {
         SESSION_STATE_KEY,
         JSON.stringify({
           currentT,
-          issueId: activeIssueIndex >= 0 ? ISSUES[activeIssueIndex]?.id : null,
+          issueId: entries[activeIssueIndex]?.id ?? null,
           viewerOpen: isViewing,
           ts: Date.now(),
         })
@@ -4535,29 +3500,44 @@ function initGallery() {
     } catch (_) {}
   }
 
+  // Keep an explicit station link accurate without adding a history entry per step.
+  // The bare entry URL continues to restore the precise camera position from the session.
+  function syncStationLink() {
+    if (!destination || isViewerActive() || navAnim || dragState.isDrag || currentT !== targetT) return;
+    const code = stations[Math.round(currentT)].code;
+    if (linkedStation === code) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('issue')) return;
+    url.searchParams.set('station', code);
+    window.history.replaceState(window.history.state, '', url);
+    linkedStation = code;
+  }
+
   function populateViewerContent(issueIndex) {
-    const issue = ISSUES[issueIndex];
+    const issue = entries[issueIndex];
     if (!issue) return;
-    if (viewerIndexEl) {
-      viewerIndexEl.textContent = `${formatTwoDigits(issueIndex + 1)} / ${formatTwoDigits(ISSUES.length)}`;
+    const station = stationById.get(issue.id);
+    viewerPrev.disabled = station.index === 0;
+    viewerNext.disabled = station.index === MAX_STOP;
+    viewerIndexEl.textContent = station.code + '  /  ' + sections[station.hall][0];
+    viewerTitleEl.textContent = station.theme;
+    viewerCtaEl.href = issue.href;
+    const study = issueIndex >= ISSUES.length;
+    viewerEl.classList.toggle('is-study', study);
+    layerButton.hidden = !study;
+    if (study) {
+      viewerCtaEl.target = '_blank';
+      viewerCtaEl.rel = 'noopener noreferrer';
+      viewerCtaEl.textContent = '参考出处';
+      viewerCtaEl.title = issue.source;
+      layerButton.textContent = issue.action;
+      layerButton.setAttribute('aria-pressed','false');
+      return;
     }
-    if (viewerMetaEl) {
-      viewerMetaEl.textContent = `${issue.number} · ${issue.date} · ${issue.kind}`;
-    }
-    if (viewerTitleEl) {
-      viewerTitleEl.textContent = issue.theme;
-    }
-    if (viewerWorkEl) {
-      viewerWorkEl.textContent = issue.posterTitle;
-    }
-    if (viewerLedeEl) {
-      viewerLedeEl.textContent = issue.lede || '';
-      viewerLedeEl.hidden = !issue.lede;
-    }
-    if (viewerCtaEl) {
-      viewerCtaEl.href = issue.href;
-      viewerCtaEl.textContent = issue.ctaLabel || '拆开这张画 →';
-    }
+    viewerCtaEl.removeAttribute('target');
+    viewerCtaEl.removeAttribute('title');
+    viewerCtaEl.removeAttribute('rel');
+    viewerCtaEl.textContent = '进入专题';
   }
 
   function settleViewerOpen() {
@@ -4570,12 +3550,12 @@ function initGallery() {
       viewerEl.classList.remove('is-transitioning', 'is-closing', 'is-chrome-visible');
       viewerEl.classList.add('is-settled');
     }
-    viewerCloseBtn?.focus({ preventScroll: true });
+    viewerEl.focus({ preventScroll: true });
     persistGalleryState(true);
     needsRender = true;
   }
 
-  function finishViewerClose() {
+  function releaseExhibit() {
     if (gaze.exhibit) {
       if (gaze.exhibit.posterMat?.userData?.uniforms) {
         gaze.exhibit.posterMat.userData.uniforms.uViewFocus.value = 0;
@@ -4584,6 +3564,57 @@ function initGallery() {
         gaze.exhibit.glazingMat.uniforms.uOpacityScale.value = 1;
       }
     }
+    if (gaze.exhibit?.alternate) gaze.exhibit.setLayer(false);
+  }
+
+  let viewerSwap = null;
+  let queuedStep = 0;
+  function stepViewer(direction) {
+    if (viewerState !== VIEWER_STATE.VIEWING || issueViewState !== 'CLOSED') return;
+    if (viewerSwap) {
+      queuedStep = direction;
+      return;
+    }
+    const stop = stationById.get(entries[activeIssueIndex].id);
+    const next = stations[stop.index + direction];
+    if (!next) return;
+    const show = () => {
+      if (viewerState !== VIEWER_STATE.VIEWING || issueViewState !== 'CLOSED') return;
+      const focus = document.activeElement;
+      releaseExhibit();
+      setTravelTarget(next.index, true);
+      activeIssueIndex = entryByStop[next.index];
+      gaze.exhibit = exhibits[activeIssueIndex];
+      populateViewerContent(activeIssueIndex);
+      aimAtExhibit(lastViewport.w, lastViewport.h);
+      applyGazeTransition(1);
+      guide.update(currentT, false);
+      if (focus?.disabled || focus?.hidden) viewerCloseBtn.focus({ preventScroll: true });
+      if (history.state?.galleryViewer) {
+        const url = new URL(location.href);
+        if (destination) url.searchParams.set('station', next.code);
+        history.replaceState({galleryViewer:true, issueIndex:activeIssueIndex}, '', url);
+      }
+      persistGalleryState(true);
+      renderAll(true);
+      needsRender = false;
+    };
+    // Crossfade two front-facing views. A 3D traverse would swing the camera
+    // through the frames when adjacent works hang on opposite walls.
+    if (prefersReducedMotion || !document.startViewTransition) return show();
+    document.documentElement.classList.add('viewer-swap');
+    viewerSwap = document.startViewTransition(show);
+    viewerSwap.finished.finally(() => {
+      viewerSwap = null;
+      document.documentElement.classList.remove('viewer-swap');
+      const direction = queuedStep;
+      queuedStep = 0;
+      if (direction) stepViewer(direction);
+    });
+  }
+
+  function finishViewerClose() {
+    releaseExhibit();
     syncPlaqueVisibility(1);
     gaze.direction = 0;
     gaze.progress = 0;
@@ -4609,9 +3640,12 @@ function initGallery() {
   }
 
   function openViewer(issueIndex, triggerEl = null) {
-    revealScene();
-    const issue = ISSUES[issueIndex];
-    const exhibit = issueExhibits[issueIndex];
+    if (!revealed) {
+      afterReveal = () => openViewer(issueIndex, triggerEl);
+      return;
+    }
+    const issue = entries[issueIndex];
+    const exhibit = exhibits[issueIndex];
     if (!issue || !exhibit || !viewerEl) return;
 
     if (viewerState === VIEWER_STATE.CLOSING && activeIssueIndex === issueIndex && gaze.exhibit) {
@@ -4627,6 +3661,9 @@ function initGallery() {
 
     if (viewerState !== VIEWER_STATE.ROAMING) return;
 
+    // Selecting a distant work must not cut through its neighbouring gateway.
+    const stop = stationById.get(issue.id);
+    if (Math.abs(currentT - stop.index) > 1.02) setTravelTarget(stop.index, true);
     lastTriggerEl = triggerEl || document.activeElement;
     activeIssueIndex = issueIndex;
     hoveredIssueId = null;
@@ -4649,12 +3686,7 @@ function initGallery() {
 
     const { w, h } = getViewportSize();
     lastViewport = { w, h };
-    const endPose = computeExhibitViewPose(exhibit, w, h);
-    gaze.endR = endPose.endR;
-    gaze.endTheta = endPose.endTheta;
-    gaze.endY = endPose.endY;
-    gaze.endQuat.copy(endPose.endQuat);
-    gaze.endVFov = endPose.endVFov;
+    aimAtExhibit(w, h);
 
     try {
       if (!gaze.pushedHistory) {
@@ -4663,7 +3695,6 @@ function initGallery() {
       }
     } catch (_) {}
 
-    hudHintEl.classList.add('is-read');
     stageEl.inert = true;
     stageEl.classList.add('is-viewer-transition');
 
@@ -4685,6 +3716,8 @@ function initGallery() {
 
   function closeViewer({ fromPopState = false } = {}) {
     if (viewerState === VIEWER_STATE.ROAMING || !viewerEl) return;
+    queuedStep = 0;
+    viewerSwap?.skipTransition();
 
     if (!fromPopState && gaze.pushedHistory) {
       gaze.pushedHistory = false;
@@ -4767,13 +3800,8 @@ function initGallery() {
       gaze.startY = startPose.camY;
       gaze.startQuat.copy(camera.quaternion);
       gaze.startVFov = camera.fov;
-      const endPose = computeExhibitViewPose(exhibit, vw, vh);
-      gaze.endR = endPose.endR;
-      gaze.endTheta = endPose.endTheta;
-      gaze.endY = endPose.endY;
-      gaze.endQuat.copy(endPose.endQuat);
-      gaze.endVFov = endPose.endVFov;
       populateViewerContent(issueIndex);
+      aimAtExhibit(vw, vh);
       stageEl.inert = true;
       stageEl.classList.add('is-viewer-transition');
       settleViewerOpen();
@@ -4882,13 +3910,8 @@ function initGallery() {
     // 唤醒 3D 展廊并立刻补一帧清晰的正对画框画面作为底部承接
     const { w, h } = getViewportSize();
     lastViewport = { w, h };
-    const endPose = computeExhibitViewPose(exhibit, w, h);
     gaze.exhibit = exhibit;
-    gaze.endR = endPose.endR;
-    gaze.endTheta = endPose.endTheta;
-    gaze.endY = endPose.endY;
-    gaze.endQuat.copy(endPose.endQuat);
-    gaze.endVFov = endPose.endVFov;
+    aimAtExhibit(w, h);
     gaze.progress = 1;
     applyGazeTransition(1);
     renderAll(true);
@@ -4949,7 +3972,18 @@ function initGallery() {
     }
   });
 
+  const layerButton = document.getElementById('studyLayer');
+  function toggleLayer() {
+    if (viewerState !== VIEWER_STATE.VIEWING || !gaze.exhibit?.setLayer) return;
+    const ex = gaze.exhibit;
+    ex.setLayer(!ex.alternate);
+    layerButton.textContent = ex.alternate ? '还原画面' : ex.issue.action;
+    layerButton.setAttribute('aria-pressed', String(ex.alternate));
+    needsRender = true;
+  }
+  layerButton.addEventListener('click',toggleLayer);
   viewerCtaEl?.addEventListener('click', (e) => {
+    if (activeIssueIndex >= ISSUES.length) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       persistGalleryState(true);
       return;
@@ -4971,16 +4005,37 @@ function initGallery() {
     return hits.length > 0;
   }
 
-  viewerStage?.addEventListener('pointermove', (e) => {
-    if (viewerState !== VIEWER_STATE.VIEWING) return;
-    if (e.pointerType === 'mouse') {
-      viewerStage.style.cursor = isPointerOverActiveArtwork(e.clientX, e.clientY) ? 'default' : 'zoom-out';
-    }
+  viewerPrev.addEventListener('click', () => stepViewer(-1));
+  viewerNext.addEventListener('click', () => stepViewer(1));
+  viewerStage.addEventListener('pointermove', (e) => {
+    if (viewerState !== VIEWER_STATE.VIEWING || e.pointerType === 'touch') return;
+    viewerStage.classList.remove('touch');
+    viewerStage.style.cursor = isPointerOverActiveArtwork(e.clientX, e.clientY) ? (gaze.exhibit.setLayer ? 'pointer' : 'default') : 'zoom-out';
+  });
+
+  // On touch screens keep the art clear and recognize a deliberate sideways swipe.
+  let swipeStart = null;
+  let swiped = false;
+  viewerStage.addEventListener('pointerdown', e => {
+    swiped = false;
+    swipeStart = e.isPrimary && e.pointerType === 'touch' ? e : null;
+    viewerStage.classList.toggle('touch', e.pointerType === 'touch');
+  });
+  viewerStage.addEventListener('pointercancel', () => { swipeStart = null; });
+  viewerStage.addEventListener('pointerup', e => {
+    if (swipeStart?.pointerId !== e.pointerId) return;
+    const dx = e.clientX - swipeStart.clientX;
+    const dy = e.clientY - swipeStart.clientY;
+    swipeStart = null;
+    swiped = Math.hypot(dx, dy) > 12;
+    if (Math.abs(dx) < Math.max(50, Math.abs(dy) * 1.6)) return;
+    stepViewer(dx < 0 ? 1 : -1);
   });
 
   viewerStage?.addEventListener('click', (e) => {
-    if (e.target !== viewerStage) return;
+    if (swiped || e.target.closest('button') || viewerSwap) return;
     if (viewerState === VIEWER_STATE.VIEWING && isPointerOverActiveArtwork(e.clientX, e.clientY)) {
+      toggleLayer();
       return;
     }
     closeViewer();
@@ -4997,7 +4052,7 @@ function initGallery() {
   function hitTestInteractive(clientX, clientY) {
     if (!setPointerNdc(clientX, clientY)) return null;
     raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects(interactiveMeshes, false);
+    const hits = raycaster.intersectObjects(interactiveMeshes.filter(mesh => mesh.parent.visible), false);
     if (hits.length > 0 && hits[0].object.userData?.interactive) {
       return hits[0].object.userData.issueId;
     }
@@ -5036,11 +4091,12 @@ function initGallery() {
         cancelNavAnim();
         targetT = currentT;
       }
-      revealScene();
-      setTravelTarget(targetT + clamped * 0.0017, false);
+      setTravelTarget(targetT + clamped * travelScale(targetT) * 0.0024, false);
     },
     { passive: false }
   );
+
+  window.addEventListener('pagehide', () => persistGalleryState(isViewerActive()));
 
   const dragState = {
     active: false,
@@ -5117,7 +4173,6 @@ function initGallery() {
 
     const threshold = dragState.pointerType === 'touch' ? 10 : 6;
     if (!dragState.isDrag && dragState.totalMove > threshold) {
-      revealScene();
       dragState.isDrag = true;
       cancelNavAnim();
       targetT = currentT;
@@ -5146,13 +4201,14 @@ function initGallery() {
       deltaStep = (dragState.horizontalSign * dx) / span;
     }
 
-    setTravelTarget(targetT + deltaStep, true);
+    setTravelTarget(targetT + deltaStep * travelScale(targetT) * 1.38, true);
   });
 
   function finishPointer(e, canceled) {
     if (!dragState.active || e.pointerId !== dragState.pointerId) return;
     const wasDrag = dragState.isDrag;
     dragState.active = false;
+    dragState.isDrag = false;
     dragState.pointerId = null;
 
     try {
@@ -5171,7 +4227,7 @@ function initGallery() {
     }
 
     if (!canceled && dragState.pressedIssueId) {
-      const idx = ISSUES.findIndex((it) => it.id === dragState.pressedIssueId);
+      const idx = entries.findIndex((it) => it.id === dragState.pressedIssueId);
       if (idx >= 0) {
         openViewer(idx);
       }
@@ -5190,6 +4246,7 @@ function initGallery() {
   });
 
   brandLink?.addEventListener('click', (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     if (isViewerActive()) {
       closeViewer();
@@ -5198,9 +4255,28 @@ function initGallery() {
     }
   });
 
-  issueA11yBtn?.addEventListener('click', () => openViewer(0, issueA11yBtn));
+  const openStation = (index, trigger = document.getElementById('routeOpen')) => {
+    openViewer(entryByStop[index], trigger);
+  };
+  issueA11yBtn.addEventListener('click', () => openStation(Math.round(currentT), issueA11yBtn));
+  const guideControls = {
+    step: stepToStop,
+    jump: index => {
+      setTravelTarget(index,true);
+      persistGalleryState(false);
+    },
+    look: () => openStation(Math.round(currentT)),
+    halt: () => { setTravelTarget(currentT,true); persistGalleryState(false); },
+    cross: after => {
+      setTravelTarget(after,true);
+      if (revealed) goToStop(after+1, 6900);
+      else afterReveal = () => goToStop(after+1, 6900);
+    }
+  };
 
   window.addEventListener('keydown', (e) => {
+    if (guide.isOpen()) return;
+    if (!revealed && e.key === 'Escape') afterReveal = null;
     if (issueViewState === 'OPEN') {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -5212,15 +4288,23 @@ function initGallery() {
       if (e.key === 'Escape') {
         e.preventDefault();
         closeViewer();
+      } else if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepViewer(e.key === 'ArrowLeft' ? -1 : 1);
       }
       return;
     }
 
     wakeHud();
-    if (e.key === 'ArrowRight') {
+    if (e.key === 'Escape' && navAnim) {
+      setTravelTarget(currentT,true);
+    } else if (e.key === 'Enter' && !e.target.closest('button, a')) {
+      e.preventDefault();
+      openStation(Math.round(currentT));
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
       stepToStop(1);
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       e.preventDefault();
       stepToStop(-1);
     } else if (e.key === 'Home') {
@@ -5255,10 +4339,8 @@ function initGallery() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
 
-    const { reflOutputTexture: newReflTex, outerGlassTexture: newOuterGlass, innerGlassTexture: newInnerGlass } = post.resize(w, h, dpr);
-    if (floorMat.userData?.reflUniform) {
-      floorMat.userData.reflUniform.value = newReflTex;
-    }
+    const { outerGlassTexture: newOuterGlass, innerGlassTexture: newInnerGlass } = post.resize(w, h, dpr);
+
     if (issueExhibits[0]?.glazingMat?.uniforms?.uGlassRefl) {
       issueExhibits[0].glazingMat.uniforms.uGlassRefl.value = newOuterGlass;
     }
@@ -5274,12 +4356,7 @@ function initGallery() {
     });
 
     if (isViewerActive() && gaze.exhibit) {
-      const endPose = computeExhibitViewPose(gaze.exhibit, w, h);
-      gaze.endR = endPose.endR;
-      gaze.endTheta = endPose.endTheta;
-      gaze.endY = endPose.endY;
-      gaze.endQuat.copy(endPose.endQuat);
-      gaze.endVFov = endPose.endVFov;
+      aimAtExhibit(w, h);
       applyGazeTransition(gaze.progress);
     } else {
       updateCameraFromCurrentT();
@@ -5287,14 +4364,6 @@ function initGallery() {
 
     needsRender = true;
   }
-
-  const origFloorCompile = floorMat.onBeforeCompile;
-  floorMat.onBeforeCompile = (shader) => {
-    origFloorCompile(shader);
-    floorMat.userData.reflUniform = shader.uniforms.uPlanarRefl;
-    const latestTex = post.getReflTexture();
-    if (latestTex) shader.uniforms.uPlanarRefl.value = latestTex;
-  };
 
   window.addEventListener('resize', syncSize);
   window.addEventListener('orientationchange', () => window.setTimeout(syncSize, 120));
@@ -5315,7 +4384,6 @@ function initGallery() {
   const _camProjView = new THREE.Matrix4();
   const _tmpSphere = new THREE.Sphere();
 
-  let motionFrameCount = 0;
   let glassReflInitialized = false;
   let settleTimerId = 0;
   let pipelineWarmedUp = false;
@@ -5351,26 +4419,10 @@ function initGallery() {
     return _camFrustum.intersectsSphere(_tmpSphere);
   }
 
-  function updateReflCamera() {
-    camera.getWorldDirection(_tmpForward);
-    _tmpLook.copy(camera.position).addScaledVector(_tmpForward, 10.0);
-
-    // 反射镜像相机扩大 18% 视场角（避免前景底部倒影在边缘 clamp）
-    reflCamera.fov = Math.min(118, camera.fov * 1.18);
-    reflCamera.aspect = camera.aspect;
-    reflCamera.near = camera.near;
-    reflCamera.far = camera.far;
-    reflCamera.position.set(camera.position.x, -camera.position.y, camera.position.z);
-    reflCamera.up.set(0, 1, 0);
-    reflCamera.lookAt(_tmpLook.x, -_tmpLook.y, _tmpLook.z);
-    reflCamera.updateProjectionMatrix();
-    reflCamera.updateMatrixWorld(true);
-
-    reflMatrixUniform.value.multiplyMatrices(reflCamera.projectionMatrix, reflCamera.matrixWorldInverse);
-  }
-
   function renderExhibitGlassMirror(exhibit, matrixUniform, which, skipFrustumCheck = false) {
     if (!exhibit?.glazingMesh || !exhibit.worldNormal) return;
+    const cameraArc = Math.atan2(-camera.position.z,camera.position.x)*ARCH.centerRadius;
+    if (Math.abs(cameraArc - issueStops[0].arc) > 22) return;
     if (!skipFrustumCheck && !isExhibitGlazingInFrustum(exhibit)) return;
     exhibit.glazingMesh.getWorldPosition(_tmpPlanePos);
     const n = exhibit.worldNormal;
@@ -5404,8 +4456,50 @@ function initGallery() {
   }
 
   let warmUpScheduled = false;
+  let programsReady = false;
+  async function uploadVisibleMaps(visible) {
+    const maps = new Set([textures.walnut]);
+    for (const group of [textures.wall, textures.floor, textures.baked, textures.ceiling, textures.paper]) {
+      for (const map of Object.values(group)) maps.add(map);
+    }
+    for (const {material} of visible.children) {
+      for (const key of ['map', 'normalMap', 'roughnessMap']) if (material[key]) maps.add(material[key]);
+    }
+    let slice = performance.now();
+    for (const map of maps) {
+      if (pipelineWarmedUp) return;
+      if (!map.image?.width) continue;
+      renderer.initTexture(map);
+      if (performance.now() - slice > 9) {
+        await new Promise(requestAnimationFrame);
+        slice = performance.now();
+      }
+    }
+  }
+  async function prepareView() {
+    const arc = Math.atan2(-camera.position.z,camera.position.x) * ARCH.centerRadius;
+    wings.update(arc, gaze.exhibit, 0, null, 0);
+    _camFrustum.setFromProjectionMatrix(_camProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // compileAsync traverses hidden objects too. Provide only the meshes in view,
+    // without moving them out of their own groups or duplicating lights.
+    const visible = new THREE.Group();
+    scene.traverseVisible(object => {
+      if (object.isMesh && object.material.visible &&
+          (!object.frustumCulled || _camFrustum.intersectsObject(object))) visible.children.push(object);
+    });
+    const programs = renderer.extensions.has('KHR_parallel_shader_compile')
+      ? Promise.all([renderer.compileAsync(visible, camera, scene), post.prepare()]) : null;
+    await new Promise(requestAnimationFrame);
+    await Promise.all([programs, uploadVisibleMaps(visible)]);
+  }
   function scheduleWarmUpIfReady() {
-    if (pipelineWarmedUp || warmUpScheduled) return;
+    if (pipelineWarmedUp || warmUpScheduled || !programsReady) return;
+    if (textures.tracker.failed.length) {
+      warmUpScheduled = true;
+      console.error('Gallery textures could not be loaded', textures.tracker.failed);
+      showFallback();
+      return;
+    }
     if (textures.tracker.ready && posterTexReady) {
       warmUpScheduled = true;
       requestAnimationFrame(() => warmUpPipeline());
@@ -5415,60 +4509,31 @@ function initGallery() {
   function warmUpPipeline() {
     if (pipelineWarmedUp) return;
     pipelineWarmedUp = true;
-    requestAnimationFrame(revealScene);
-    // Upload the final textures and render the reflection passes before fading the still.
-    const allTex = [
-      ...Object.values(textures.wall),
-      ...Object.values(textures.floor),
-      ...Object.values(textures.ceiling),
-      ...Object.values(textures.frame),
-      ...Object.values(textures.paper),
-      ...Object.values(textures.baked),
-    ];
-    for (const t of allTex) {
-      if (t && t.image) renderer.initTexture(t);
-    }
+    // Submit only materials and prints that contribute to this view.
     renderAll(true);
+    requestAnimationFrame(revealScene);
   }
 
   function renderAll(forceFullQuality = false) {
     const isMoving = !forceFullQuality && glassReflInitialized && isCurrentlyMoving();
 
     const focusMix = isViewerActive() ? smoothstep(0.35, 0.96, gaze.progress) : 0.0;
+    const cameraArc = Math.atan2(-camera.position.z, camera.position.x)*ARCH.centerRadius;
+    wings.update(cameraArc, gaze.exhibit, focusMix, hoveredIssueId, hoverBoost);
+    const near = [...allLitFloorLamps].sort((a,b) =>
+      Math.abs(a.arc-cameraArc-5) - Math.abs(b.arc-cameraArc-5));
+    followLamps(cameraArc, near);
 
     _camProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _camFrustum.setFromProjectionMatrix(_camProjView);
 
-    // 1. 地面与双画框玻璃平面反射：
-    //    静止/停稳帧（forceFullQuality 或非运动帧）：全量双通精细刷新
-    //    运动态（拖拽/滚轮/视角转向）：地面反射与外墙画框反射交错更新（每帧最多只加 1 次低分辨镜面通道，杜绝掉帧尖峰），停稳 95ms 后自动无缝补满血帧！
-    const needFloorRefl = forceFullQuality || focusMix < 0.88;
-    if (!isMoving) {
-      if (needFloorRefl) {
-        updateReflCamera();
-        updateLampGlare(reflCamera.position);
-        post.renderPlanarReflection(scene, reflCamera, floorMesh, floorClipPlane, false);
-      }
-      if (issueExhibits[0] && (forceFullQuality || focusMix < 0.82)) {
-        renderExhibitGlassMirror(issueExhibits[0], outerGlassMatrixUniform, 'outer', forceFullQuality);
-      }
-      if (archBays[0] && (forceFullQuality || viewerState === VIEWER_STATE.ROAMING)) {
-        renderExhibitGlassMirror(archBays[0], innerGlassMatrixUniform, 'inner', forceFullQuality);
-      }
-      glassReflInitialized = true;
-    } else {
-      // 交错调度：偶数帧刷地面，奇数帧仅在必要时刷外墙镜面，确保每帧帧时均匀丝滑
-      if (needFloorRefl && motionFrameCount % 2 === 0) {
-        updateReflCamera();
-        updateLampGlare(reflCamera.position);
-        post.renderPlanarReflection(scene, reflCamera, floorMesh, floorClipPlane, true);
-      } else if (issueExhibits[0] && focusMix < 0.72 && motionFrameCount % 4 === 1) {
-        renderExhibitGlassMirror(issueExhibits[0], outerGlassMatrixUniform, 'outer', false);
-      }
-      motionFrameCount += 1;
-      scheduleHighQualitySettle();
+    // Only C11 has real glazing. Keep glass updates local and synchronous.
+    if (Math.abs(cameraArc-issueStops[0].arc)<22) {
+      if (focusMix < .86) renderExhibitGlassMirror(issueExhibits[0], outerGlassMatrixUniform, 'outer');
+      if (viewerState===VIEWER_STATE.ROAMING) renderExhibitGlassMirror(archBays[0], innerGlassMatrixUniform,'inner');
     }
-
+    glassReflInitialized=true;
+    if (isMoving) scheduleHighQualitySettle();
     if (!isMoving && settleTimerId) {
       window.clearTimeout(settleTimerId);
       settleTimerId = 0;
@@ -5491,7 +4556,11 @@ function initGallery() {
       } else if (navAnim) {
         const elapsed = now - navAnim.startTime;
         const rawP = clamp(elapsed / navAnim.durationMs, 0, 1);
-        const eased = easeInOutCubic(rawP);
+        // Short acceleration ramps, constant speed through the doorway.
+        const ramp=navAnim.demo ? .17 : .27;
+        const q=Math.min(rawP,1-rawP);
+        const dist=q<ramp?q*q*(1-q/(3*ramp))/ramp:q-ramp/3;
+        const eased=rawP<.5 ? dist/(1-2*ramp/3) : 1-dist/(1-2*ramp/3);
         currentT = lerp(navAnim.startT, navAnim.endT, eased);
         if (rawP >= 1) {
           currentT = navAnim.endT;
@@ -5505,8 +4574,7 @@ function initGallery() {
         if (Math.abs(diff) < 0.0005 || prefersReducedMotion) {
           currentT = targetT;
         } else {
-          // 提高滚轮追踪响应速度（tau ≈ 62ms），保留柔和减速尾段同时消除拖沓延迟感
-          const smooth = 1 - Math.exp(-16.0 * dt);
+          const smooth = 1 - Math.exp(-8.0 * dt);
           currentT += diff * smooth;
           needsRender = true;
         }
@@ -5525,7 +4593,7 @@ function initGallery() {
     if (viewerState === VIEWER_STATE.ROAMING) {
       updateCameraFromCurrentT();
     } else if (viewerState === VIEWER_STATE.OPENING || viewerState === VIEWER_STATE.CLOSING) {
-      const fDt = Math.min(50, Math.max(0, now - gaze.lastFrameTime));
+      const fDt = Math.min(120, Math.max(0, now - gaze.lastFrameTime));
       gaze.lastFrameTime = now;
       gaze.progress = clamp(
         gaze.progress + (gaze.direction * fDt) / Math.max(1, gaze.durationMs),
@@ -5547,23 +4615,16 @@ function initGallery() {
 
     const { w, h } = lastViewport;
 
-    issueExhibits.forEach((ex, idx) => {
+    issueExhibits.forEach(ex => {
       const isHovered = hoveredIssueId === ex.issue.id ? hoverBoost : 0;
       ex.frameMat.envMapIntensity = lerp(0.85, 1.15, isHovered);
 
-      if (viewerState === VIEWER_STATE.ROAMING && idx === 0) {
-        const pBounds = measureMeshScreenBounds(ex.plaqueMesh, camera, w, h);
-        if (!pBounds.allInFront) {
-          syncPlaqueVisibility(0);
-        } else {
-          const edgeFadeLeft = smoothstep(-0.03, 0.04, pBounds.leftMarginRatio);
-          const edgeFadeRight = smoothstep(-0.03, 0.04, pBounds.rightMarginRatio);
-          syncPlaqueVisibility(clamp(edgeFadeLeft * edgeFadeRight, 0, 1));
-        }
-      }
+      if (viewerState === VIEWER_STATE.ROAMING) syncPlaqueVisibility(1);
     });
 
-    // While the matched still covers the room, only keep camera and hit targets current.
+    syncStationLink();
+    guide.update(currentT, !!navAnim?.demo);
+    // Keep camera and hit targets current while shaders load.
     if (revealed || pipelineWarmedUp) renderAll();
   }
 
@@ -5579,7 +4640,8 @@ function initGallery() {
     const t = duration && !prefersReducedMotion ? clamp((now - time) / duration, 0, 1) : 1;
     const value = lerp(start, target, easeInOutCubic(t));
     daylight.value = value;
-    hemiLight.intensity = lerp(0.58, 3.4, value);
+    hemiLight.intensity = .91 + 1.72 * value;
+    key.intensity = 1.02 + value;
     scene.fog.color.setRGB(0.0027 + value * 0.44, 0.003 + value * 0.47, 0.004 + value * 0.51);
     needsRender = true;
     if (t >= 1) lightTween = null;
@@ -5587,13 +4649,20 @@ function initGallery() {
   const requestedLight = () => lightButton.getAttribute('aria-pressed') === 'true' ? 1 : 0;
   setLight(requestedLight(), false);
   lightButton.addEventListener('click', () => {
-    setLight(requestedLight(), !prefersReducedMotion);
+    setLight(requestedLight(), revealed && !prefersReducedMotion);
   });
 
+  let lastProjection = 0;
   function tick(now) {
     requestAnimationFrame(tick);
     if (issueViewState === 'OPEN') return;
     if (lightTween) updateLight(now);
+    if (!prefersReducedMotion && viewerState===VIEWER_STATE.VIEWING &&
+        gaze.exhibit?.issue.code?.startsWith('J') && now-lastProjection>=1000/24) {
+      gaze.exhibit.setPhase((now%4800)/4800);
+      lastProjection=now;
+      needsRender=true;
+    }
     if (needsRender || viewerState === VIEWER_STATE.OPENING || viewerState === VIEWER_STATE.CLOSING) {
       needsRender = false;
       updateScene(now);
@@ -5604,7 +4673,7 @@ function initGallery() {
   window.__GALLERY_INSPECT__ = () => {
     const { w, h } = getViewportSize();
     const issue0 = issueExhibits[0];
-    const reserved0 = reservedExhibits[0];
+    const station = stations[Math.round(currentT)];
     const firstInnerBay = archBays.find((b) => b.side === 'inner');
 
     let posterWorldPos = null;
@@ -5636,6 +4705,8 @@ function initGallery() {
       cameraAngleToPosterDeg,
       visiblePosterCount: issue0 && issue0.posterMesh.visible ? 1 : 0,
       allTexturesReady: textures.tracker.ready && posterTexReady,
+      daylight: daylight.value,
+      loadedPrints: wings.studies.filter(s => s.posterMesh.material.map).length,
       textureProgress: { loaded: textures.tracker.loaded, total: textures.tracker.total, posterTexReady },
       publishedCount: ISSUES.length,
       arch: {
@@ -5672,8 +4743,8 @@ function initGallery() {
       posterWorldQuat,
       plaqueBounds: issue0 ? measureMeshScreenBounds(issue0.plaqueMesh, camera, w, h) : null,
       plaqueOpacity: issue0 ? Number(issue0.plaqueMat.opacity.toFixed(3)) : 0,
-      reservedBounds: reserved0 ? measureMeshScreenBounds(reserved0.backplateMesh, camera, w, h) : null,
-      reservedLabelOpacity: 1,
+      station: station.code,
+      exhibitCount: exhibits.length,
       innerBayBounds: firstInnerBay ? measureMeshScreenBounds(firstInnerBay.panelMesh, camera, w, h) : null,
       goToStopImmediate: (idx) => {
         if (isViewerActive()) finishViewerClose();
@@ -5738,28 +4809,27 @@ function initGallery() {
   renderer.domElement.style.cursor = 'grab';
   wakeHud();
   updateScene(performance.now());
-  // Submit room shaders while textures are in flight. An early interaction still renders immediately.
+  connectGuide(guideControls);
   scene.updateMatrixWorld(true);
-  renderer.compileAsync(scene, camera);
-  scheduleWarmUpIfReady();
+  prepareView().catch(error => console.warn('Shader warm-up skipped', error)).finally(() => {
+    programsReady = true;
+    scheduleWarmUpIfReady();
+  });
 
   canvasWrap.onclick = null;
-  if (canvasWrap.pendingTap && initialT === 0 && !urlParams.has('issue')) {
+  if (canvasWrap.pendingTap && !urlParams.has('issue')) {
     const hit = hitTestInteractive(...canvasWrap.pendingTap);
-    const index = ISSUES.findIndex(issue => issue.id === hit);
+    const index = entries.findIndex(issue => issue.id === hit);
     if (index >= 0) openViewer(index);
   }
   delete canvasWrap.pendingTap;
-  if (initialT !== 0 || urlParams.get('issue') === '01') revealScene();
-  // 首图请求失败也不能永久遮挡展廊。
-  if (!revealed) setTimeout(revealScene, 12000);
+  // A driver that never signals completion can still render synchronously.
+  // On slow networks leave the interactive preview up until the maps arrive.
+  setTimeout(() => {
+    programsReady = true;
+    scheduleWarmUpIfReady();
+  }, 8000);
   if (urlParams.get('issue') === '01') {
     openIssueDetail(0, { skipAnimation: true });
   }
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initGallery);
-} else {
-  initGallery();
 }

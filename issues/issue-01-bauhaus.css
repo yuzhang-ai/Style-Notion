@@ -96,20 +96,10 @@
   letter-spacing: -0.045em;
   font-size: 1.24em;
 }
-.fn-logo i {
-  width: 1.23em;
-  aspect-ratio: 1;
-  background: var(--red);
-  border-radius: 100%;
-}
-.fn-logo i + i {
-  border-radius: 0;
-  background: var(--yellow);
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-}
-.fn-logo i:last-of-type {
-  background: var(--blue);
-  clip-path: none;
+.fn-logo svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
 }
 .fn-turn {
   display: flex;
@@ -876,9 +866,7 @@
     border: none;
     padding-left: 0;
   }
-  .fn-logo i {
-    width: 11px;
-  }
+  .fn-logo svg { width: 18px; height: 18px; }
   .fn-logo b {
     display: none;
   }

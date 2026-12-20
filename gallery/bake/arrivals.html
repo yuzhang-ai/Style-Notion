@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>审美笔记 · 生成展廊首帧</title>
+<style>
+  body { max-width:960px; margin:40px auto; padding-inline:24px; color:#faf8f1; background:#1b1917; font:15px/1.6 system-ui; }
+  button { font:inherit; padding:8px 14px; margin-right:12px; }
+  iframe { display:block; margin-top:24px; border:0; pointer-events:none; transform-origin:top left; transform:scale(.62); }
+</style>
+<h1>展廊首帧</h1>
+<p>选择一个空目录，生成每站的桌面、竖屏和手机横屏预览，各含日夜两个版本。生成时请让此页保持可见。</p>
+<button type="button">选择目录并开始</button> <output></output>
+<script type="module">
+  import { renderArrivals, total } from './arrivals.js';
+  const status = document.querySelector('output');
+  const start = document.querySelector('button');
+  if (!window.showDirectoryPicker) {
+    start.disabled = true;
+    status.textContent = '请使用桌面版 Chrome 或 Edge 打开本地预览。';
+  }
+  start.onclick = async () => {
+    start.disabled = true;
+    try {
+      const folder = await showDirectoryPicker({mode:'readwrite'});
+      if (!(await folder.keys().next()).done) throw new Error('请选择空目录，已有文件不会覆盖。');
+      let count = 0;
+      status.textContent = '正在准备展廊';
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      await renderArrivals(frame, async (name, data) => {
+        const target = await folder.getFileHandle(name,{create:true});
+        const file = await target.createWritable();
+        await file.write(data);
+        await file.close();
+        status.textContent = (++count) + ' / ' + total + '　' + name;
+      });
+      status.textContent = '已生成 ' + count + ' 张首帧';
+    } catch (err) {
+      status.textContent = err.name === 'AbortError' ? '已取消' : err.message;
+    } finally {
+      start.disabled = false;
+    }
+  };
+</script>
+</html>

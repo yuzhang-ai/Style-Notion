@@ -27,7 +27,7 @@ const options = (list, key) => list.map((t, i) => `<button data-${key}="${i}">${
 function markup() {
   return `<div class="bh touring" tabindex="-1">
  <header><button data-back>${arrow(true)} 展廊</button>
- <button class="fn-logo" data-go="0" aria-label="审美笔记，回到本期封面"><i></i><i></i><i></i><b>审美笔记</b></button>
+ <button class="fn-logo" data-go="0" aria-label="审美笔记，回到本期封面"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="gallery/mark.svg#leaf"/></svg><b>审美笔记</b></button>
  <nav><button data-resume>${icon("back")}返回导读</button><button data-wall>自由展墙</button><button data-tool="index">作品索引</button><button data-tool="work">构成工坊</button><button data-tool="notes" aria-label="展签与出处" title="展签与出处">${icon("book")}</button></nav></header>
  ${journal()}
  <main class="atlas" aria-label="包豪斯展墙，拖动平移，滚轮缩放" tabindex="0">

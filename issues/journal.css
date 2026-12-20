@@ -3,7 +3,11 @@
 .bh.touring :is(.atlas, .maptools, .guide, .lens, [data-resume]),
 .bh:not(.touring) :is(.bj, .bj-route, [data-wall]) { visibility: hidden; }
 .bh.touring [data-resume], .bh:not(.touring) [data-wall] { display:none; }
-.bh .fn-logo b { letter-spacing: .05em; font-size: 1.15em; }
+.bh .fn-logo b {
+  letter-spacing:.08em;
+  font:500 15px/1.4 "Noto Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  margin-left:5px;
+}
 .bh nav [data-resume] { color: #bf2813; }
 .bh .bj {
   position:absolute;
@@ -202,7 +206,7 @@
   .bj-sign { font-size:9vw; }
 }
 @media (max-width:396px) {
-  .bh header .fn-logo i { display:none; }
+  .bh header .fn-logo svg { width:16px; height:16px; }
   .bh header nav { gap:12px; }
 }
 @media (max-width:350px) {

@@ -104,7 +104,7 @@ button:focus-visible {
 /* 镜头暗角与细微 CMOS 传感器微颗粒已移入 WebGL 线性 HDR 后期管线，避免 CSS 粗噪点叠加 */
 
 /* 同机位静帧先于 WebGL 显示，实时画面就绪后交还控制。 */
-.gallery-still, .gallery-still img {
+.gallery-still {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -112,7 +112,6 @@ button:focus-visible {
   pointer-events: none;
 }
 .gallery-still { z-index: 1; transition: opacity 420ms ease; }
-.gallery-still img { object-fit: cover; object-position: 75% 45%; }
 .gallery-still.ready { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .gallery-still { transition: none; } }
 
@@ -126,7 +125,6 @@ button:focus-visible {
    顶部导航：透明局部渐变压暗，不使用实色黑栏
    ========================================================================= */
 .hud-top, .fallback-bar {
-  --brass: #ffd99d;
   color: #fff9ee;
   display: flex;
   align-items: center;
@@ -151,59 +149,19 @@ button:focus-visible {
 }
 @keyframes hud-in { from { opacity: 0; } to { opacity: 1; } }
 .hud-brand {
-  --brass: #ffdaa1;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
   min-height: 44px;
   color: inherit;
   text-decoration: none;
-  font: 600 19px/1.2 "Songti SC", "Noto Serif CJK SC", SimSun, serif;
-  letter-spacing: .19em;
   white-space: nowrap;
-  transition: color .3s;
-}
-.hud-brand small {
-  display: block;
-  margin-top: 5px;
-  font: 500 9px/1 Arial, sans-serif;
-  text-transform: uppercase;
-  letter-spacing: .24em;
-}
-.hud-brand:hover { color: var(--brass); }
-.brand-mark {
-  width: 34px;
-  filter: drop-shadow(0 1px 3px #180d0773);
+  transition: color .2s;
 }
 .light-mode {
-  width: clamp(56px, 8vh, 68px);
-  aspect-ratio: 1;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: none;
-  color: inherit;
-  cursor: pointer;
   animation-delay: .09s;
-  line-height: 0;
 }
 .light-mode svg {
-  overflow: visible;
-  width: 100%;
   filter: drop-shadow(0 1px 2px #170d08aa);
-  transition: transform .5s var(--ease);
-}
-.light-mode .orbit { transform: rotate(-32deg); }
-.light-mode .rays { transform: scale(.6) rotate(-90deg); opacity: 0; }
-.light-mode :is(.orbit,.rays,.shadow,.star) {
-  transition: transform 1.3s cubic-bezier(.65,0,.25,1), opacity .55s;
-}
-.light-mode[aria-pressed="true"] .orbit { transform: rotate(148deg); }
-.light-mode[aria-pressed="true"] .shadow { transform: translate(16px,-16px); }
-.light-mode[aria-pressed="true"] .star { opacity: 0; }
-.light-mode[aria-pressed="true"] .rays { transform: none; opacity: 1; }
-@media (hover:hover) {
-  .light-mode:hover svg { transform: scale(1.07) rotate(9deg); }
 }
 .fallback-bar {
   max-width: 1080px;
@@ -271,7 +229,6 @@ button:focus-visible {
   opacity: 0;
   transition-duration: .85s;
 }
-.gallery-stage.is-quiet :is(.hud-brand,.light-mode) { pointer-events: none; }
 
 /* =========================================================================
    实景展位凝视信息层（全程透明背景，展台留在墙面，视角转正后轻柔浮现顶栏与底栏展签）
@@ -565,10 +522,6 @@ button:focus-visible {
     padding-block: max(14px, calc(env(safe-area-inset-top) + 10px)) 70px;
   }
 
-  .hud-brand { gap: 8px; font-size: 17px; }
-  .hud-brand small { font-size: 8px; }
-  .brand-mark { width: 29px; }
-  .light-mode { width: 55px; height: 55px; }
   .viewer-brand { font-size: 17px; line-height: 1.35; letter-spacing: .05em; }
   .hud-hint { font-size: 12px; }
 
@@ -629,8 +582,6 @@ button:focus-visible {
       12px
       max(20px, calc(env(safe-area-inset-left) + 16px));
   }
-
-  .light-mode { width: 48px; height: 48px; }
 
   .hud-hint {
     display: none;

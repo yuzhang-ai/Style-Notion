@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 32 32" fill="#faf8f1">
+  <rect x="-4" y="-4" width="32" height="32" rx="7" fill="#201e1a"/>
+  <!-- One vaulted opening, split at the spine of the notebook. -->
+  <path id="leaf" d="M1.5 22V12A10.5 10.5 0 0 1 11 1.55V18L1.5 22ZM13 1.55A10.5 10.5 0 0 1 22.5 12v10L13 18Z"/>
+</svg>
