@@ -1,10 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
 import { ISSUES } from './gallery-data.js?v=4';
 import { stations, sections, spacing, passages, cameraFormat } from './gallery/collection.js';
-import { installWings, studySize } from './gallery/wings.js?v=2';
+import { installWings, studySize } from './gallery/wings.js?v=3';
 import { mountIssue01, runBauhausTileFlip } from './issues/issue-01-bauhaus.js?v=6';
 
-import { shell, galleryRadius } from './gallery/light.js';
+import { shell, galleryRadius } from './gallery/light.js?v=2';
 
 // 70 个展台共用一条弧形轨道。弧长以米计，空间坐标与离线烘焙共用半径。
 const DEG = Math.PI / 180;
@@ -179,12 +179,13 @@ function loadGalleryTextures(textureLoader, maxAnisotropy, onProgress, useRaytra
       tracker.failed.push(url);
       done();
     }
-    const tex = textureLoader.load(url, done, undefined, () => {
+    const revision = url.startsWith('./assets/gallery/gallery_') ? '?v=2' : '';
+    const tex = textureLoader.load(url + revision, done, undefined, () => {
       if (!url.endsWith('.webp')) return failure();
       const name = url.split('/').at(-1).slice(0, -5);
       const source = name.startsWith('gallery_') ? 'baked/' + name + '.png' : 'textures/' + name + '.jpg';
       console.warn('Gallery map unavailable, trying source', source);
-      textureLoader.load('./assets/' + source, original => {
+      textureLoader.load('./assets/' + source + revision, original => {
         tex.image = original.image;
         tex.needsUpdate = true;
         done();
@@ -2614,70 +2615,17 @@ function createPostPipeline(renderer) {
       }
 
       void main() {
-        vec2 texel = 1.0 / max(uResolution, vec2(1.0));
         vec2 centered = vUv - 0.5;
         float aspect = uResolution.x / max(uResolution.y, 1.0);
-        float rNorm = length(centered * vec2(min(aspect, 1.45) * 0.78, 1.0));
 
-        // 极其克制的 24mm 广角真实负桶形微光学畸变（漫游态打破 100% CAD 直线感，正对看画时归零保证严密 0° 矩形）
-        float kDist = mix(aspect < 0.85 ? -0.024 : -0.014, 0.0, uFocusMix);
-        vec2 uvLens = 0.5 + centered * (1.0 + kDist * (rNorm * rNorm - 0.35));
-        uvLens = clamp(uvLens, vec2(0.001), vec2(0.999));
-
-        // 24mm 蔡司级全画幅广角镜头克制横向色散（中心零色散，外缘仅 ~0.4-1.1px 真实微色边）
-        float caMask = smoothstep(0.32, 0.98, rNorm) * mix(1.0, 0.12, uFocusMix);
-        vec2 caOff = normalize(centered + vec2(1e-5)) * texel * (0.36 * caMask);
-        float hdrR = texture2D(tScene, clamp(uvLens + caOff, vec2(0.0), vec2(1.0))).r;
-        float hdrG = texture2D(tScene, uvLens).g;
-        float hdrB = texture2D(tScene, clamp(uvLens - caOff, vec2(0.0), vec2(1.0))).b;
-        vec3 hdr = vec3(hdrR, hdrG, hdrB);
+        // Keep the resolved MSAA image on the display pixel grid. Even a
+        // small lens warp resamples type and makes diagonals crawl in motion.
+        vec2 uvLens = vUv;
+        vec3 hdr = texture2D(tScene, uvLens).rgb;
 
         vec3 bloomTight = texture2D(tBloomTight, uvLens).rgb;
         vec3 bloomWide = texture2D(tBloomWide, uvLens).rgb;
         vec3 diffractionSum = texture2D(tDiffraction, uvLens).rgb;
-
-        // Share the four neighbours between the edge resolve and optical bloom.
-        // Use compressed luminance so a bright window cannot pull dark frame edges outwards.
-        vec3 hN1 = texture2D(tScene, uvLens + vec2(texel.x, 0.0)).rgb;
-        vec3 hN2 = texture2D(tScene, uvLens - vec2(texel.x, 0.0)).rgb;
-        vec3 hN3 = texture2D(tScene, uvLens + vec2(0.0, texel.y)).rgb;
-        vec3 hN4 = texture2D(tScene, uvLens - vec2(0.0, texel.y)).rgb;
-        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-        float centerLum = dot(hdr,luma);
-        vec4 values = vec4(dot(hN1,luma),dot(hN2,luma),dot(hN3,luma),dot(hN4,luma));
-        float maxNeighLum = max(max(values.x,values.y),max(values.z,values.w));
-        float hi = max(maxNeighLum,centerLum);
-        float lo = min(centerLum,min(min(values.x,values.y),min(values.z,values.w)));
-        float contrast = (hi-lo)/(hi+0.018);
-        if (contrast > 0.29) {
-          vec4 perceptual = sqrt(max(values,vec4(0.0)));
-          vec2 tangent = vec2(perceptual.z-perceptual.w, perceptual.y-perceptual.x);
-          tangent *= inversesqrt(max(dot(tangent,tangent),0.00001));
-          vec2 stepUV = texel * tangent * 0.84;
-          vec3 along = 0.5 * (texture2D(tScene,uvLens+stepUV).rgb + texture2D(tScene,uvLens-stepUV).rgb);
-          vec3 crossMean = 0.25 * (hN1+hN2+hN3+hN4);
-          float edgeMix = smoothstep(0.29,0.82,contrast) * mix(0.64,0.24,uFocusMix);
-          hdr = mix(hdr,mix(along,crossMean,.27+.25*smoothstep(.85,1.6,hi)),edgeMix);
-        }
-        float hdrPsfMix = smoothstep(.86,2.8,hi) * 0.72;
-        if (hdrPsfMix > 0.005) {
-          hdr = mix(hdr,(hdr*1.5+hN1+hN2+hN3+hN4)/5.5,hdrPsfMix);
-        }
-
-        // 真实 f/5.6 景深与像场边缘光学柔化（克制底边柔化，保留前景地面颗粒清晰度，同时自然微柔远端 15m 弯道！）
-        float edgePsf = smoothstep(0.38, 1.10, rNorm) * mix(0.36, 0.06, uFocusMix);
-        float foreNearSoft = (smoothstep(0.12, 0.0, vUv.y) * 0.22 + smoothstep(0.14, 0.0, vUv.x) * 0.28) * (1.0 - uFocusMix);
-        float farBendDist = length((vUv - vec2(aspect < 0.85 ? 0.28 : 0.38, 0.47)) * vec2(1.4, 1.8));
-        float farBendSoft = smoothstep(0.24, 0.04, farBendDist) * 0.28 * (1.0 - uFocusMix);
-        float psfMask = clamp(edgePsf + foreNearSoft + farBendSoft, 0.0, 0.54);
-        if (psfMask > 0.01) {
-          vec2 stepP = texel * (1.0 + psfMask * 1.05);
-          vec3 s1 = texture2D(tScene, uvLens + vec2(stepP.x, stepP.y)).rgb;
-          vec3 s2 = texture2D(tScene, uvLens + vec2(-stepP.x, stepP.y)).rgb;
-          vec3 s3 = texture2D(tScene, uvLens + vec2(stepP.x, -stepP.y)).rgb;
-          vec3 s4 = texture2D(tScene, uvLens + vec2(-stepP.x, -stepP.y)).rgb;
-          hdr = mix(hdr, (hdr * 1.5 + s1 + s2 + s3 + s4) / 5.5, psfMask);
-        }
 
         hdr*=mix(texture2D(tAO,uvLens).r,1.,uFocusMix*.65);
         vec3 col = hdr + bloomTight * 0.104 + bloomWide * 0.036 + diffractionSum * (0.058 * (1.0 - uFocusMix * 0.85));
@@ -2716,19 +2664,12 @@ function createPostPipeline(renderer) {
   const compositeScene = new THREE.Scene();
   compositeScene.add(new THREE.Mesh(fsGeo, compositeMat));
 
-  const resolveMat=new THREE.ShaderMaterial({
-    depthTest:false,depthWrite:false,uniforms:{source:{value:null}},
-    vertexShader:blurMat.vertexShader,
-    fragmentShader:`
-      varying vec2 vUv;
-      uniform sampler2D source;
-      void main(){gl_FragColor=texture2D(source,vUv);}
-    `
-  });
-  const resolveScene=new THREE.Scene();
-  resolveScene.add(new THREE.Mesh(fsGeo,resolveMat));
-
   const isWebGL2 = renderer.capabilities.isWebGL2;
+  // RGB is the only data sampled by the composite. Use packed HDR where
+  // it supports the same four coverage samples as the half-float target.
+  const gl = renderer.getContext();
+  const packedHDR = isWebGL2 && renderer.extensions.has('EXT_color_buffer_float') &&
+    gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)?.includes(4);
   const rtOpts = {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
@@ -2737,29 +2678,22 @@ function createPostPipeline(renderer) {
   };
 
   let sceneRT = null;
-  let motionSceneRT = null;
   let bloomTightA = null;
   let bloomTightB = null;
   let bloomWideA = null;
   let bloomWideB = null;
   let diffractionRT = null;
   let aoRT = null;
-  let colourRT;
   let outerGlassRT = null;
   let innerGlassRT = null;
-  let fullSize = { rw: 1440, rh: 900 };
-  let motionSize = { mw: 1440, mh: 900 };
-
   function resize(w, h, dpr) {
-    const rw = Math.max(1, Math.round(w * dpr));
-    const rh = Math.max(1, Math.round(h * dpr));
-    fullSize = { rw, rh };
-
-    // Keep film grain, shadow position and the radiometric response common to both targets.
-    const motionDpr = Math.min(dpr, Math.sqrt(1160000 / Math.max(1, w * h)));
-    const mw = Math.max(1, Math.round(w * motionDpr));
-    const mh = Math.max(1, Math.round(h * motionDpr));
-    motionSize = { mw, mh };
+    const rw = Math.max(1, Math.floor(w * dpr));
+    const rh = Math.max(1, Math.floor(h * dpr));
+    // Budget only indirect effects. Main geometry always retains MSAA,
+    // including while dragging, changing light or moving into a study.
+    const effectsScale = Math.min(dpr, Math.sqrt(1160000 / Math.max(1, w * h)));
+    const mw = Math.max(1, Math.round(w * effectsScale));
+    const mh = Math.max(1, Math.round(h * effectsScale));
 
     const bw = Math.max(64, Math.round(mw * 0.25));
     const bh = Math.max(64, Math.round(mh * 0.25));
@@ -2769,30 +2703,20 @@ function createPostPipeline(renderer) {
     const glW = Math.min(448, Math.max(256, Math.round(w * 0.34)));
     const glH = Math.min(448, Math.max(256, Math.round(h * 0.34)));
 
-    [sceneRT, motionSceneRT, bloomTightA, bloomTightB, bloomWideA, bloomWideB, diffractionRT, aoRT, colourRT, outerGlassRT, innerGlassRT].forEach((rt) => rt?.dispose());
+    [sceneRT, bloomTightA, bloomTightB, bloomWideA, bloomWideB, diffractionRT, aoRT, outerGlassRT, innerGlassRT].forEach((rt) => rt?.dispose());
 
     sceneRT = new THREE.WebGLRenderTarget(rw, rh, {
       ...rtOpts,
+      ...(packedHDR ? {format:THREE.RGBFormat, internalFormat:'R11F_G11F_B10F'} : {}),
       depthBuffer: true,
       stencilBuffer: false,
       samples: isWebGL2 ? 4 : 0,
     });
     sceneRT.depthTexture=new THREE.DepthTexture(rw,rh);
-    motionSceneRT =
-      mw < rw || mh < rh
-        ? new THREE.WebGLRenderTarget(mw, mh, {
-            ...rtOpts,
-            depthBuffer: true,
-            stencilBuffer: false,
-            samples: 0,
-          })
-        : sceneRT;
-    if(motionSceneRT!==sceneRT) motionSceneRT.depthTexture=new THREE.DepthTexture(mw,mh);
     bloomTightA = new THREE.WebGLRenderTarget(bw, bh, { ...rtOpts, depthBuffer: false });
     bloomTightB = new THREE.WebGLRenderTarget(bw, bh, { ...rtOpts, depthBuffer: false });
     bloomWideA = new THREE.WebGLRenderTarget(ww, wh, { ...rtOpts, depthBuffer: false });
     bloomWideB = new THREE.WebGLRenderTarget(ww, wh, { ...rtOpts, depthBuffer: false });
-    colourRT = new THREE.WebGLRenderTarget(mw,mh, {depthBuffer:false, stencilBuffer:false});
     aoRT = new THREE.WebGLRenderTarget(bw*2, bh*2, {
       format:THREE.RedFormat, type:THREE.UnsignedByteType, depthBuffer:false,
       minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter
@@ -2836,25 +2760,22 @@ function createPostPipeline(renderer) {
     if (hideObj) hideObj.visible = prevVis;
   }
 
-  function renderMainWithPost(scene, camera, focusMix, fastMotion = false) {
-    const activeRT = fastMotion && motionSceneRT ? motionSceneRT : sceneRT;
-    if (!activeRT) return;
-    const srcW = activeRT === motionSceneRT ? motionSize.mw : fullSize.rw;
-    const srcH = activeRT === motionSceneRT ? motionSize.mh : fullSize.rh;
-
-    renderer.setRenderTarget(activeRT);
+  function renderMainWithPost(scene, camera, focusMix) {
+    if (!sceneRT) return;
+    const {width: srcW, height: srcH} = sceneRT;
+    renderer.setRenderTarget(sceneRT);
     renderer.clear();
     renderer.render(scene, camera);
 
     // Evaluate contact shadows once per 2x2 neighbourhood. The same
     // occlusion target is used while travelling and at rest.
-    aoMat.uniforms.tZ.value = activeRT.depthTexture;
+    aoMat.uniforms.tZ.value = sceneRT.depthTexture;
     aoMat.uniforms.proj.value.set(1/camera.projectionMatrix.elements[0],1/camera.projectionMatrix.elements[5]);
     aoMat.uniforms.px.value.set(1/srcW,1/srcH);
     renderer.setRenderTarget(aoRT);
     renderer.render(aoScene,fsCam);
 
-    brightMat.uniforms.tInput.value = activeRT.texture;
+    brightMat.uniforms.tInput.value = sceneRT.texture;
     brightMat.uniforms.uSrcTexel.value.set(1 / srcW, 1 / srcH);
     renderer.setRenderTarget(bloomTightA);
     renderer.render(brightScene, fsCam);
@@ -2867,28 +2788,21 @@ function createPostPipeline(renderer) {
     blurPass(bloomTightA, bloomWideB, bloomWideA, 1.60);
     blurPass(bloomWideA, bloomWideB, bloomWideA, 2.40);
 
-    // Offsets must follow the actual source buffer when the camera is moving.
     compositeMat.uniforms.uResolution.value.set(srcW, srcH);
-    compositeMat.uniforms.tScene.value = activeRT.texture;
+    compositeMat.uniforms.tScene.value = sceneRT.texture;
     compositeMat.uniforms.tAO.value = aoRT.texture;
     compositeMat.uniforms.tBloomTight.value = bloomTightA.texture;
     compositeMat.uniforms.tBloomWide.value = bloomWideA.texture;
     compositeMat.uniforms.tDiffraction.value = diffractionRT.texture;
     compositeMat.uniforms.uFocusMix.value = focusMix;
-    const upscale = activeRT!==sceneRT;
-    renderer.setRenderTarget(upscale ? colourRT : null);
+    renderer.setRenderTarget(null);
     renderer.render(compositeScene, fsCam);
-    if(upscale){
-      resolveMat.uniforms.source.value=colourRT.texture;
-      renderer.setRenderTarget(null);
-      renderer.render(resolveScene,fsCam);
-    }
   }
 
   return {
     resize,
     prepare() {
-      return Promise.all([aoScene, brightScene, blurScene, diffScene, compositeScene, resolveScene]
+      return Promise.all([aoScene, brightScene, blurScene, diffScene, compositeScene]
         .map(pass => renderer.compileAsync(pass, fsCam)));
     },
     renderGlassMirror,
@@ -3596,7 +3510,7 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
         history.replaceState({galleryViewer:true, issueIndex:activeIssueIndex}, '', url);
       }
       persistGalleryState(true);
-      renderAll(true);
+      renderAll();
       needsRender = false;
     };
     // Crossfade two front-facing views. A 3D traverse would swing the camera
@@ -3805,7 +3719,7 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
       stageEl.inert = true;
       stageEl.classList.add('is-viewer-transition');
       settleViewerOpen();
-      renderAll(true);
+      renderAll();
     }
 
     const { w, h } = getViewportSize();
@@ -3914,7 +3828,7 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
     aimAtExhibit(w, h);
     gaze.progress = 1;
     applyGazeTransition(1);
-    renderAll(true);
+    renderAll();
 
     const b = measureMeshScreenBounds(exhibit.posterMesh, camera, w, h);
     const toRect = { left: b.minX, top: b.minY, width: b.width, height: b.height };
@@ -4384,31 +4298,8 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
   const _camProjView = new THREE.Matrix4();
   const _tmpSphere = new THREE.Sphere();
 
-  let glassReflInitialized = false;
-  let settleTimerId = 0;
   let pipelineWarmedUp = false;
   let lightTween;
-
-  function isCurrentlyMoving() {
-    return (
-      Boolean(lightTween) ||
-      dragState.isDrag ||
-      Boolean(navAnim) ||
-      Math.abs(targetT - currentT) > 0.0015 ||
-      viewerState === VIEWER_STATE.OPENING ||
-      viewerState === VIEWER_STATE.CLOSING
-    );
-  }
-
-  function scheduleHighQualitySettle() {
-    if (settleTimerId) window.clearTimeout(settleTimerId);
-    settleTimerId = window.setTimeout(() => {
-      settleTimerId = 0;
-      if (!isCurrentlyMoving()) {
-        renderAll(true);
-      }
-    }, 110);
-  }
 
   function isExhibitGlazingInFrustum(exhibit) {
     if (!exhibit?.glazingMesh) return false;
@@ -4510,13 +4401,11 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
     if (pipelineWarmedUp) return;
     pipelineWarmedUp = true;
     // Submit only materials and prints that contribute to this view.
-    renderAll(true);
+    renderAll();
     requestAnimationFrame(revealScene);
   }
 
-  function renderAll(forceFullQuality = false) {
-    const isMoving = !forceFullQuality && glassReflInitialized && isCurrentlyMoving();
-
+  function renderAll() {
     const focusMix = isViewerActive() ? smoothstep(0.35, 0.96, gaze.progress) : 0.0;
     const cameraArc = Math.atan2(-camera.position.z, camera.position.x)*ARCH.centerRadius;
     wings.update(cameraArc, gaze.exhibit, focusMix, hoveredIssueId, hoverBoost);
@@ -4532,16 +4421,9 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
       if (focusMix < .86) renderExhibitGlassMirror(issueExhibits[0], outerGlassMatrixUniform, 'outer');
       if (viewerState===VIEWER_STATE.ROAMING) renderExhibitGlassMirror(archBays[0], innerGlassMatrixUniform,'inner');
     }
-    glassReflInitialized=true;
-    if (isMoving) scheduleHighQualitySettle();
-    if (!isMoving && settleTimerId) {
-      window.clearTimeout(settleTimerId);
-      settleTimerId = 0;
-    }
-
     // 3. 恢复主相机灯晕朝向并执行全画幅 HDR 后期合成
     updateLampGlare(camera.position);
-    post.renderMainWithPost(scene, camera, focusMix, isMoving);
+    post.renderMainWithPost(scene, camera, focusMix);
   }
 
   let lastTime = performance.now();
@@ -4801,7 +4683,7 @@ export function initGallery({guide, connectGuide, destination, initialT, endPrev
           else viewerEl.classList.remove('is-chrome-visible');
         }
         applyGazeTransition(clampedP);
-        renderAll(true);
+        renderAll();
       },
     };
   };

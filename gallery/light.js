@@ -14,11 +14,11 @@ float join(float x, float span, float width) {
 }
 `;
 
-export function lightFittings(surface,daylight,textures,rounded=false) {
+export function lightFittings(surface,daylight,textures,rounded=false,stone=false) {
   const glaze=surface.roughness<.24;
-  surface.customProgramCacheKey=()=> 'fittings/'+rounded+'/'+glaze;
+  surface.customProgramCacheKey=()=> 'fittings/'+rounded+'/'+glaze+'/'+stone;
   surface.onBeforeCompile = shader=>{
-    Object.assign(shader.uniforms, {uOak:{value:textures.walnut},uDust:{value:textures.wall.macro},uDay:daylight});
+    Object.assign(shader.uniforms, {uOak:{value:stone?textures.wall.finish:textures.walnut},uDust:{value:textures.wall.macro},uDay:daylight});
     if(rounded){
       // Bend the outer row of vertices around a constant-radius fillet in
       // real units, irrespective of the nonuniform instance transform.
@@ -40,9 +40,11 @@ export function lightFittings(surface,daylight,textures,rounded=false) {
     shader.fragmentShader='uniform sampler2D uOak,uDust;uniform float uDay;varying vec3 vBay,vGrain;\n'+coordinates+
       shader.fragmentShader.replace('#include <opaque_fragment>',`
         vec2 at=metres(vBay);
+        ${stone?'':`
         float grain=texture2D(uOak,vec2(vGrain.x*.45,(vGrain.y+vGrain.z)*.89)+vec2(.013,.041)*at.x).r;
         float grit=texture2D(uDust,vec2(vBay.y+at.y,at.x+at.y)*1.45).r-.5;
         float shine=clamp(1.+(grain-.45)*5.75,.51,1.53);
+        float pigment=mix(1.+grit*.28,shine,step(diffuseColor.g*1.25,diffuseColor.r));`}
         float left=mod(at.x,6.4)-3.2;
         float right=mod(at.x+3.2,6.4)-3.2;
         float along=mix(exp(-.46*left*left),exp(-.46*right*right),smoothstep(-1.8,1.8,at.y));
@@ -51,8 +53,15 @@ export function lightFittings(surface,daylight,textures,rounded=false) {
         float low=.36+.64*smoothstep(0.,.42,height);
         float reveal=1.-.48*smoothstep(1.92,2.17,abs(at.y));
         float diffuse=.38+.86*spread+.27*smoothstep(1.,4.45,height);
-        float pigment=mix(1.+grit*.28,shine,step(diffuseColor.g*1.25,diffuseColor.r));
         vec3 face=inverseTransformDirection(normal,viewMatrix);
+        ${stone?`
+          // World-space pores continue across the shaft, capital and arch.
+          vec3 w=face*face;
+          vec3 p=vBay*1.32;
+          float pores=dot(w,vec3(texture2D(uOak,p.yz).r,texture2D(uOak,p.xz).r,texture2D(uOak,p.xy).r));
+          float cloud=texture2D(uDust,vec2(at.x+.43*at.y,height+.37*at.y)*.64).r;
+          float pigment=clamp(.93+.78*(pores-.55)+.58*(cloud-.5),.72,1.22);
+        `:''}
         float sky=.78+max(-.35,face.y)*.46;
         vec3 eye=normalize(cameraPosition-vBay);
         vec3 tangent=normalize(vec3(vBay.z,0.,-vBay.x));
@@ -61,7 +70,7 @@ export function lightFittings(surface,daylight,textures,rounded=false) {
         float glancing=pow(1.-clamp(dot(eye,face),0.,1.),3.);
         float lobe=pow(max(0.,dot(reflected,normalize(vec3(0.,.81,0.)-sign(at.y)*.51*radial-.36*tangent))),16.);
         outgoingLight*=mix(diffuse,1.05,uDay)*low*reveal*pigment*sky;
-        outgoingLight+=vec3(1.,.87,.71)*(glancing*.033+.043*lobe)*low;
+        ${stone?'':'outgoingLight+=vec3(1.,.87,.71)*(glancing*.033+.043*lobe)*low;'}
         // Recessed lights in the east gallery throw a warm wash on the beam.
         float pendant=mod(at.x-26.44+3.2,6.4)-3.2;
         outgoingLight+=diffuseColor.rgb*vec3(1.,.56,.25)*(smoothstep(22.,25.,at.x)-smoothstep(47.,50.,at.x))*

@@ -28,7 +28,7 @@ function preview(t) {
   const code = stations[Math.round(t)].code;
   const format = cameraFormat(still.clientWidth, still.clientHeight);
   const sky = light.getAttribute('aria-pressed') === 'true' ? 'day' : 'night';
-  const url = 'assets/arrivals/' + format + '-' + sky + '-' + code + '.webp';
+  const url = 'assets/arrivals/' + format + '-' + sky + '-' + code + '.webp?v=2';
   if (image.getAttribute('src') !== url) image.src = url;
 }
 
@@ -101,7 +101,7 @@ if (params.get('fallback') === '1') {
   // during download, including on a slow link or a cold visit to a deep link.
   firstPaint.then(() => {
     document.head.append(document.getElementById('roomAssets').content);
-    return import('../tunnel.js?v=15');
+    return import('../tunnel.js?v=16');
   }).then(({initGallery}) => initGallery({
     guide, connectGuide, destination, initialT, endPreview, showFallback, SESSION_STATE_KEY
   })).catch(error => {

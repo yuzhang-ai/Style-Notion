@@ -1,6 +1,6 @@
 import * as T from '../vendor/three.module.min.js';
 import { stations, passages, sections } from './collection.js';
-import { lightFittings, lightPrint } from './light.js';
+import { lightFittings, lightPrint } from './light.js?v=2';
 import { drawStudy } from './prints.js';
 
 // Both the wall shader and the physical mount use the same dimensions in metres.
@@ -288,46 +288,77 @@ export function installWings(scene, arch, anisotropy, daylight, textures) {
     for(let i=0;i<14;i++)box(root,x,.24+i*.328,.122,width+.04,i%3 ? .021 : .052,.071,black);
     for(let y of [.4,4.17])box(root,x,y,.124,width+.04,.38,.081,black);
   }
-  const pierHeight=2.88, capitalThickness=.111, pierZ=.148;
+  // The shaft, neck and spreading capital share a turned profile. The
+  // flutes are cut into its surface and die out before the mouldings.
+  const pierZ=.148, spring=2.9355, slab=.124, shaftTop=spring-slab;
   const historicSupports = [];
+  const ashlar=0xc6b59d;
+  const limestone=new T.MeshStandardMaterial({roughness:.91,envMapIntensity:.68});
+  const dressed=limestone.clone();
+  if(textures){
+    lightFittings(limestone,daylight,textures,false,true);
+    lightFittings(dressed,daylight,textures,true,true);
+  }
+  const grooves=18, segments=grooves*6;
+  const profile=[
+    [.267,.307],[.267,.331],[.264,.343],[.251,.354],[.232,.36],
+    [.226,.369],[.219,.389],[.214,.415],[.209,.427],[.206,.437],
+    [.206,.468],[.203,.482],[.202,.506],[.202,.532],[.202,.558],
+    [.199,1.16],[.19,2.415],[.19,2.454],[.19,2.476],[.19,2.497],
+    [.19,2.525],[.193,2.532],[.202,2.538],[.205,2.549],[.201,2.56],
+    [.191,2.568],[.191,2.6],[.198,2.639],[.211,2.671],[.231,2.701],
+    [.254,2.73],[.272,2.75],[.281,2.769],[.284,2.79],[.284,shaftTop]
+  ];
+  const shaft=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),segments);
+  const pos=shaft.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const y=pos.getY(i), row=Math.floor(i/profile.length);
+    const relief=T.MathUtils.smoothstep(y,.482,.558)*(1-T.MathUtils.smoothstep(y,2.415,2.497));
+    const groove=.5-.5*Math.cos(row*2*Math.PI*grooves/segments);
+    const taper=1-.052*groove*relief;
+    pos.setXYZ(i,pos.getX(i)*taper,y,pos.getZ(i)*taper);
+  }
+  shaft.computeVertexNormals();
+  // The two ends of the UV seam represent the same line on the cylinder.
+  const normal=shaft.attributes.normal;
+  for(let i=0;i<profile.length;i++){
+    const j=i+segments*profile.length;
+    const n=new T.Vector3().fromBufferAttribute(normal,i)
+      .add(new T.Vector3().fromBufferAttribute(normal,j)).normalize();
+    for(const k of [i,j])normal.setXYZ(k,n.x,n.y,n.z);
+  }
   function pillar(root,x){
-    const height=pierHeight;
     contact(root,x,.185,1.06,1.11);
-    box(root,x,.192,.11,.58,.384,.44,stone);
-    cyl(root,x,(height+.28)/2,pierZ,.186,height-.43,stone);
-    for(let j=0;j<12;j++){
-      const phi=j*Math.PI/11;
-      cyl(root,x+.181*Math.cos(phi),height/2,.149+.181*Math.sin(phi),.021,height-.76,0xcbbaa1);
-    }
-    for(const [y,r,h] of [[.34,.31,.11],[.46,.253,.065],[.53,.222,.06],[height-.28,.218,.052],[height-.19,.252,.09],[height-.092,.29,.079]]){
-      cyl(root,x,y,pierZ,r,h,Math.abs(y-.46)<.01||y>height-.24?gilt:stone,brass);
-    }
-    box(root,x,height,pierZ,.64,capitalThickness,.54,ivory);
+    box(root,x,.154,pierZ,.568,.308,.568,ashlar,dressed);
+    part(root,shaft,limestone,x,0,pierZ,1,1,1,ashlar);
+    box(root,x,spring-slab/2,pierZ,.606,slab,.606,ashlar,dressed);
     root.updateMatrix();
-    return new T.Vector3(x,height+capitalThickness/2,pierZ).applyMatrix4(root.matrix);
+    return new T.Vector3(x,spring,pierZ).applyMatrix4(root.matrix);
   }
-  function archBand(root,y,r,t,d,z,color,material,rise=1){
-    const start=0,end=Math.PI,n=42;
-    const key=[r,t,d,start,end,n].join('/');
-    if(!pieces.has(key)){
-      const path=new T.Shape();path.absarc(0,0,r+t,start,end,false);path.absarc(0,0,r,end,start,true);path.closePath();
-      pieces.set(key,new T.ExtrudeGeometry(path,{depth:d,bevelEnabled:false,curveSegments:n}));
-    }
-    part(root,pieces.get(key),material,0,y,z,1,rise,1,color);
+
+  // Sweep a closed, eased stone section around each arch. Both directions
+  // meet over the impost, without intersecting trim strips or false joints.
+  function archSection(radius,width,depth){
+    const a=radius-width/2,b=radius+width/2,z=depth/2;
+    const section=[
+      [a+.024,-z],[b-.012,-z],[b-.004,-z+.003],[b,-z+.012],
+      [b,z-.012],[b-.004,z-.003],[b-.012,z],[a+.024,z],
+      [a+.014,z-.002],[a+.004,z-.012],[a,z-.024],
+      [a,-z+.024],[a+.004,-z+.012],[a+.014,-z+.002],[a+.024,-z]
+    ];
+    return new T.LatheGeometry(section.map(([r,d])=>new T.Vector2(r,d)),112,0,Math.PI)
+      .rotateX(Math.PI/2).rotateZ(Math.PI/2);
   }
+  const sideArch=archSection(2.18,.236,.254);
+  const vaultRadius=2.08;
+  const crossArch=archSection(vaultRadius,.26,.26);
   function classical(root,s) {
     if(s.index<=21){
       pillar(root,-2.18);
       const top=pillar(root,2.18);
       historicSupports.push({top,side:s.side});
-      const spring=top.y, rise=(H-.025-spring)/(2.065+.218);
-      archBand(root,spring,2.065,.218,.22,.012,stone,matte,rise);
-      archBand(root,spring,2.075,.032,.06,.234,gilt,brass,rise);
-      archBand(root,spring,2.238,.041,.06,.234,ivory,matte,rise);
-      for(let i=1;i<12;i++){
-        const a=i*Math.PI/12;
-        box(root,2.173*Math.cos(a),spring+rise*2.173*Math.sin(a),.245,.198,.018,.021,metal,matte,a);
-      }
+      const rise=(H-.025-spring)/(2.18+.118);
+      part(root,sideArch,limestone,0,spring,pierZ,1,rise,1,ashlar);
       for(const k of [-1,1]) {
         for(const y of [2.104,2.756]){
           box(root,k*2.069,y,.25,.308,.073,.098,metal,brass);
@@ -354,38 +385,29 @@ export function installWings(scene, arch, anisotropy, daylight, textures) {
     for(const k of [-1,1])cyl(root,x,high+k*.352,z,.118,.055,metal,brass);
     cyl(root,x,high-.391,z,.043,.034,metal,brass);
   }
-  const vaultRadius=1.953, vaultDepth=.253;
-  function vaultRib(root,keyed) {
-    archBand(root,0,vaultRadius,vaultDepth,.225,-.1125,stone,matte);
-    archBand(root,0,1.912,.044,.197,-.09,glow(0xffc677,.93),lit);
-    archBand(root,0,2.113,.033,.111,.1125,gilt,brass);
-    for(let j=1;j<20;j++) {
-      const a=j*Math.PI/20;
-      box(root,2.07*Math.cos(a),2.07*Math.sin(a),.12,.24,.013,.021,metal,matte,a);
-    }
-    if(keyed)box(root,0,2.076,.13,.232,.427,.189,gilt,brass);
+  function vaultRib(root) {
+    part(root,crossArch,limestone,0,0,0,1,1,1,ashlar);
   }
   // Galleries on opposite walls are staggered. Fit the rib between the
   // actual capitals so its two bearings stay centred even on the curve.
-  function historicVault(inner,outer,keyed) {
+  function historicVault(inner,outer) {
     const axis=outer.clone().sub(inner);
     const midpoint=inner.clone().lerp(outer,.5);
     const root=group(Math.atan2(-midpoint.z,midpoint.x)*R);
     root.position.copy(midpoint);
     root.rotation.y=Math.atan2(-axis.z,axis.x);
-    root.scale.set(axis.length()/(2*vaultRadius+vaultDepth),.82,1);
-    vaultRib(root,keyed);
+    root.scale.set(axis.length()/(2*vaultRadius),.82,1);
+    vaultRib(root);
   }
   function historicPortal(arc) {
     const root=group(arc), height=2.66;
     for(const k of [-1,1]) {
-      box(root,k*2.095,height/2,0,.217,height,.26,stone);
-      box(root,k*1.953,height/2,0,.038,height,.15,gilt,brass);
-      box(root,k*2.05,height,0,.37,.15,.407,ivory);
+      box(root,k*vaultRadius,height/2,0,.26,height,.26,ashlar,dressed);
+      box(root,k*vaultRadius,height,0,.37,.15,.407,ashlar,dressed);
     }
     const rib=group(arc);
     rib.position.y=height+.075;
-    vaultRib(rib,true);
+    vaultRib(rib);
   }
   // Each hall uses a different construction detail, repeated at full scale.
   function modern(root,s) {
@@ -538,7 +560,7 @@ export function installWings(scene, arch, anisotropy, daylight, textures) {
     // The first rib stands just beyond the portal, before the first inner bay.
     const inner=historicSupports[i-1]?.top ??
       pillar(group(Math.atan2(-top.z,top.x)*R,'inner'),0);
-    historicVault(inner,top,i<4);
+    historicVault(inner,top);
   });
 
   // Full-depth door reveals keep the next room legible without exposing all
